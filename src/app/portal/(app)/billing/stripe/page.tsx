@@ -3,7 +3,7 @@ import { currentPersona } from "@/lib/portal-mock";
 import { Panel, ProtoNote } from "@/components/portal/ui";
 
 // Stand-in for Stripe's hosted Customer Portal (or Checkout in setup mode).
-// Real build: POST /api/portal/billing-session → stripe.billingPortal.sessions.create({ customer, return_url, configuration }) → redirect.
+// Real build: a server action that takes the signed-in member's Stripe customer → stripe.billingPortal.sessions.create({ customer, return_url, configuration }) → redirect.
 export default async function StripeStandIn({ searchParams }: { searchParams: Promise<{ mode?: string }> }) {
   const me = await currentPersona();
   const { mode } = await searchParams;
