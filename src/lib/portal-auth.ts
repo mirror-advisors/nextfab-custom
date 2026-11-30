@@ -1,7 +1,8 @@
 // Member portal sign-in and session. Server-only.
 //
 // Sign-in: the member types their email; if it belongs to a member we email a 6-digit
-// code (10 minutes, 5 tries, one use, rate-limited). The page says the same thing either
+// code (10 minutes, 5 tries, one use; 3 codes per email per 15 minutes, counted in the
+// database). Tries and use are claimed atomically. The page says the same thing either
 // way, so it never reveals who is a member. A correct code sets a signed HTTP-only cookie:
 //   nf_member = "<memberId>.<expiresMs>.<hmac of 'portal:<memberId>.<expiresMs>'>"
 // The "portal:" prefix keeps a staff cookie (same secret, same shape) from ever passing
@@ -13,7 +14,7 @@ import "server-only";
 import crypto from "crypto";
 import { cache } from "react";
 import { cookies } from "next/headers";
-import { db, normEmail, type Row } from "./store";
+import { atomic, db, normEmail, type Row } from "./store";
 import { sessionSecret } from "./auth";
 import { rateLimit } from "./rate-limit";
 import { mailConfigured, sendEmail } from "./mailer";
@@ -33,10 +34,37 @@ const codeHash = (email: string, code: string) => hmac(`portal-code:${email}:${c
 /** False in production until an email provider is connected: sign-in can't work without one. */
 export const signInAvailable = () => mailConfigured();
 
+const WINDOW_MS = 15 * 60_000;
+const CODES_PER_EMAIL = 3;   // per 15 minutes, counted in the database (shared by all instances)
+const CODES_PER_IP = 10;
+
 // (Filtered in code: Supabase's eq can't match NULL.)
+async function recentCodes(eq: Record<string, unknown>) {
+  const since = new Date(Date.now() - WINDOW_MS).toISOString();
+  return (await db.list("portal_login_codes", { eq, order: "created_at", limit: 20 })).filter((r) => String(r.created_at) >= since);
+}
 async function unusedCodes(email: string) {
   return (await db.list("portal_login_codes", { eq: { email }, order: "created_at", limit: 10 })).filter((r) => !r.used_at);
 }
+
+// Atomic steps (Postgres functions in supabase/migrations/0008_portal_login.sql).
+/** Claims one try on a live code: the new attempt count, or null if it's used, expired or out of tries. */
+const claimAttempt = (id: string) =>
+  atomic<number | null>("portal_claim_code_attempt", { p_id: id }, (d) => {
+    const r = d.portal_login_codes?.find((x) => x.id === id);
+    if (!r || r.used_at || Number(r.attempts) >= MAX_TRIES || Date.parse(String(r.expires_at)) <= Date.now()) return null;
+    r.attempts = Number(r.attempts) + 1;
+    r.updated_at = new Date().toISOString();
+    return r.attempts as number;
+  });
+/** Marks a code used. True only for the one caller that actually used it. */
+const spendCode = (id: string) =>
+  atomic<boolean>("portal_use_code", { p_id: id }, (d) => {
+    const r = d.portal_login_codes?.find((x) => x.id === id);
+    if (!r || r.used_at) return false;
+    r.used_at = r.updated_at = new Date().toISOString();
+    return true;
+  });
 
 export type SendResult = "sent" | "slow" | "unavailable";
 
@@ -45,15 +73,16 @@ export async function sendLoginCode(rawEmail: string, ip = "unknown"): Promise<S
   if (!signInAvailable()) return "unavailable";
   const email = normEmail(rawEmail);
   if (!email.includes("@")) return "sent";
-  if (!rateLimit(`portal-code:${email}`, 3, 15 * 60_000) || !rateLimit(`portal-code-ip:${ip}`, 10, 15 * 60_000)) return "slow";
+  // Cheap per-instance guard first (also covers emails that aren't members), then the real limits.
+  if (!rateLimit(`portal-code-ip:${ip}`, CODES_PER_IP, WINDOW_MS)) return "slow";
+  const [byEmail, byIp] = await Promise.all([recentCodes({ email }), ip === "unknown" ? [] : recentCodes({ ip })]);
+  if (byEmail.length >= CODES_PER_EMAIL || byIp.length >= CODES_PER_IP) return "slow";
 
   const member = await db.findOne("members", { email });
   if (!member) return "sent";
 
   // Only the newest code works.
-  for (const old of await unusedCodes(email)) {
-    await db.rawUpdate("portal_login_codes", old.id, { used_at: new Date().toISOString() });
-  }
+  for (const old of await unusedCodes(email)) await spendCode(old.id);
   const code = String(crypto.randomInt(0, 1_000_000)).padStart(6, "0");
   await db.rawInsert("portal_login_codes", {
     email, member_id: member.id, code_hash: codeHash(email, code), ip,
@@ -73,19 +102,18 @@ export type VerifyResult = "ok" | "bad" | "expired" | "slow";
 export async function verifyLoginCode(rawEmail: string, rawCode: string, ip = "unknown"): Promise<VerifyResult> {
   const email = normEmail(rawEmail);
   const code = String(rawCode ?? "").replace(/\D/g, "");
-  if (!rateLimit(`portal-verify-ip:${ip}`, 30, 15 * 60_000)) return "slow";
+  if (!rateLimit(`portal-verify-ip:${ip}`, 30, WINDOW_MS)) return "slow";
   const [row] = await unusedCodes(email);
   if (!row) return "expired";
-  if (Date.parse(String(row.expires_at)) < Date.now() || Number(row.attempts) >= MAX_TRIES) {
-    await db.rawUpdate("portal_login_codes", row.id, { used_at: new Date().toISOString() });
-    return "expired";
-  }
+  // Claim the try before looking at the guess: parallel guesses each use up one try.
+  const attempts = await claimAttempt(row.id);
+  if (attempts === null) return "expired";
   if (code.length !== 6 || !sameString(codeHash(email, code), String(row.code_hash))) {
-    const attempts = Number(row.attempts) + 1;
-    await db.rawUpdate("portal_login_codes", row.id, { attempts, ...(attempts >= MAX_TRIES ? { used_at: new Date().toISOString() } : {}) });
+    if (attempts >= MAX_TRIES) await spendCode(row.id);
     return attempts >= MAX_TRIES ? "expired" : "bad";
   }
-  await db.rawUpdate("portal_login_codes", row.id, { used_at: new Date().toISOString() });
+  // Only one request can use the code, so it can't start two sessions.
+  if (!(await spendCode(row.id))) return "expired";
   await startSession(String(row.member_id));
   return "ok";
 }

@@ -4,6 +4,7 @@ import { memberBilling, memberRequests, requireMember } from "@/lib/portal-membe
 import { CANCEL_REASONS } from "@/lib/requests";
 import { requestLeaveGroupAction } from "@/app/portal/actions";
 import CancelFlow from "@/components/portal/CancelFlow";
+import { requestError } from "@/lib/portal-errors";
 import { Alert, Panel } from "@/components/portal/ui";
 
 export default async function Cancel({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
@@ -67,7 +68,7 @@ export default async function Cancel({ searchParams }: { searchParams: Promise<{
     <div className="mx-auto max-w-2xl space-y-5">
       <Link href="/portal" className="text-sm text-nf-blue">← Home</Link>
       <h1 className="font-display text-3xl font-semibold uppercase tracking-wide text-nf-navy">{me.kind === "group" ? "Leave group" : "Cancel membership"}</h1>
-      {error && <Alert tone="red" title="Request not sent">{error}</Alert>}
+      {requestError(error) && <Alert tone="red" title="Request not sent">{requestError(error)}</Alert>}
       {await body()}
     </div>
   );

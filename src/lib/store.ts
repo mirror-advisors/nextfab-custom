@@ -44,7 +44,7 @@ export class DuplicateError extends Error {}
 // ---------- local JSON fallback ----------
 const DATA_DIR = path.join(process.cwd(), ".data");
 const DB_FILE = path.join(DATA_DIR, "db.json");
-type LocalDb = Partial<Record<Table, Row[]>>;
+export type LocalDb = Partial<Record<Table, Row[]>>;
 let cache: LocalDb | null = null;
 let queue: Promise<unknown> = Promise.resolve();
 
@@ -237,6 +237,23 @@ export const db = {
     });
   },
 };
+
+/**
+ * A step that must be atomic: a Postgres function on Supabase (see supabase/migrations),
+ * or `local` run against the JSON store under the same lock as every other write.
+ */
+export async function atomic<T>(fn: string, args: Record<string, unknown>, local: (d: LocalDb) => T): Promise<T> {
+  if (usingSupabase) {
+    const { data, error } = await supabase().rpc(fn, args);
+    if (error) throw new Error(error.message);
+    return data as T;
+  }
+  return locked(async () => {
+    const out = local(await load());
+    await persist();
+    return out;
+  });
+}
 
 // ---------- file storage ----------
 const BUCKET = "member-files";

@@ -20,6 +20,8 @@
 // members, groups, requests and login codes):
 //   node --env-file=.env.local scripts/portal-dev-seed.mjs --clean
 // Paid test charges can't be deleted in Stripe, so they stay in reports' 90-day windows.
+// Members with audit-log history (e.g. a request staff approved) can't be deleted either;
+// they're switched off instead and listed.
 import Stripe from "stripe";
 import { createClient } from "@supabase/supabase-js";
 import { promises as fs } from "fs";
@@ -129,35 +131,66 @@ async function failedRenewal(customer, sub) {
 const SEED_GROUPS = ["KWW-DEV", "STUDIO4B-DEV"];
 const isSeedEmail = (e) => typeof e === "string" && e.endsWith(".portaldev@example.com");
 
+// The audit log is append-only (0005): Postgres refuses to delete a member who has audit
+// rows, because that would null their member_id. Those members are kept but switched off
+// (Inactive, no Stripe customer) and listed, instead of being reported as removed.
+const must = ({ error }, what) => { if (error) throw new Error(`${what}: ${error.message}`); };
+
 if (process.argv.includes("--clean")) {
+  let customers = 0;
   for await (const c of stripe.customers.search({ query: "metadata['nf_seed']:'portal-dev'", limit: 100 })) {
     for await (const inv of stripe.invoices.list({ customer: c.id, status: "open", limit: 100 })) await stripe.invoices.voidInvoice(inv.id);
     await stripe.customers.del(c.id); // also cancels its subscriptions
-    console.log(`stripe  deleted ${c.id} ${c.email}`);
+    customers++;
+    console.log(`stripe   deleted ${c.id} ${c.email}`);
   }
+  const removed = [], kept = [];
   if (sb) {
-    const { data: members } = await sb.from("members").select("id,email").like("email", "%.portaldev@example.com");
-    const ids = (members ?? []).map((m) => m.id);
+    const res = await sb.from("members").select("id,email").like("email", "%.portaldev@example.com");
+    must(res, "list members");
+    const members = res.data ?? [];
+    const ids = members.map((m) => m.id);
     if (ids.length) {
-      await sb.from("member_requests").delete().in("member_id", ids);
-      await sb.from("groups").update({ contact_member_id: null }).in("contact_member_id", ids);
-      await sb.from("members").delete().in("id", ids);
+      const audited = await sb.from("audit_log").select("member_id").in("member_id", ids);
+      must(audited, "check audit log");
+      const hasAudit = new Set((audited.data ?? []).map((r) => r.member_id));
+      must(await sb.from("member_requests").delete().in("member_id", ids), "delete requests");
+      must(await sb.from("portal_login_codes").delete().in("member_id", ids), "delete login codes");
+      must(await sb.from("groups").update({ contact_member_id: null }).in("contact_member_id", ids), "clear group contacts");
+      for (const m of members) {
+        if (hasAudit.has(m.id)) {
+          must(await sb.from("members").update({ membership_status: "Inactive", stripe_customer_id: null, group_id: null }).eq("id", m.id), `switch off ${m.email}`);
+          kept.push(m.email);
+        } else {
+          must(await sb.from("members").delete().eq("id", m.id), `delete ${m.email}`);
+          removed.push(m.email);
+        }
+      }
     }
-    await sb.from("portal_login_codes").delete().like("email", "%.portaldev@example.com");
-    await sb.from("groups").delete().in("group_code", SEED_GROUPS);
-    console.log(`supabase removed ${ids.length} members`);
+    const groups = await sb.from("groups").select("id").in("group_code", SEED_GROUPS);
+    must(groups, "list groups");
+    const left = await sb.from("members").select("id", { count: "exact", head: true }).in("group_id", (groups.data ?? []).map((g) => g.id));
+    must(left, "check groups");
+    if (!left.count) must(await sb.from("groups").delete().in("group_code", SEED_GROUPS), "delete groups");
   } else {
     const d = await loadLocal();
-    const ids = new Set((d.members ?? []).filter((m) => isSeedEmail(m.email)).map((m) => m.id));
-    const groupIds = new Set((d.groups ?? []).filter((g) => SEED_GROUPS.includes(g.group_code)).map((g) => g.id));
-    d.members = (d.members ?? []).filter((m) => !ids.has(m.id));
+    const hasAudit = new Set((d.audit_log ?? []).map((r) => r.member_id));
+    const seed = (d.members ?? []).filter((m) => isSeedEmail(m.email));
+    const ids = new Set(seed.map((m) => m.id));
     d.member_requests = (d.member_requests ?? []).filter((r) => !ids.has(r.member_id));
     d.portal_login_codes = (d.portal_login_codes ?? []).filter((r) => !isSeedEmail(r.email));
-    d.groups = (d.groups ?? []).filter((g) => !groupIds.has(g.id));
-    d.audit_log = (d.audit_log ?? []).filter((r) => !ids.has(r.member_id));
+    for (const g of d.groups ?? []) if (ids.has(g.contact_member_id)) g.contact_member_id = null;
+    for (const m of seed) {
+      if (hasAudit.has(m.id)) { Object.assign(m, { membership_status: "Inactive", stripe_customer_id: null, group_id: null }); kept.push(m.email); }
+      else removed.push(m.email);
+    }
+    d.members = (d.members ?? []).filter((m) => !(ids.has(m.id) && !hasAudit.has(m.id)));
+    d.groups = (d.groups ?? []).filter((g) => !SEED_GROUPS.includes(g.group_code) || d.members.some((m) => m.group_id === g.id));
     await save();
-    console.log(`local   removed ${ids.size} members`);
   }
+  console.log(`\nStripe: deleted ${customers} customers.`);
+  console.log(`${sb ? "Supabase" : "Local store"}: removed ${removed.length} members.`);
+  if (kept.length) console.log(`Kept ${kept.length} (they have audit-log history, which can't be deleted), now Inactive with no Stripe customer:\n  ${kept.join("\n  ")}`);
   process.exit(0);
 }
 

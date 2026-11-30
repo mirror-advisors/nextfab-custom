@@ -5,9 +5,9 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { clientIp } from "@/lib/rate-limit";
 import { endSession, sendLoginCode, verifyLoginCode } from "@/lib/portal-auth";
-import { billingPortalUrl, requireMember, groupRoster, memberBilling, memberRequests, type PortalMember } from "@/lib/portal-member";
-import { createRequest, PortalApiError, type NewRequest } from "@/lib/portal-api";
-import { CANCEL_REASONS, PLAN_CHOICES, ADDON_CHOICES } from "@/lib/requests";
+import { billingPortalUrl, requireMember, groupRoster, memberBilling, memberRequests, type PortalMember, type RequestType } from "@/lib/portal-member";
+import { createRequest, CANCEL_REASONS, PLAN_CHOICES, ADDON_CHOICES } from "@/lib/requests";
+import { REQUEST_ERRORS, type RequestErrorCode } from "@/lib/portal-errors";
 
 const LOGIN_EMAIL = "nf_portal_login";
 const ip = async () => clientIp(await headers());
@@ -54,28 +54,29 @@ export async function openBillingPortalAction() {
   redirect(url);
 }
 
-// ---------- account requests (go to staff through the console API) ----------
-export type ActionResult = { ok: true } | { ok: false, error: string };
+// ---------- account requests (staff approve them in /admin/requests) ----------
+export type ActionResult = { ok: true } | { ok: false; error: string };
+type SendResult = { ok: true } | { ok: false; code: RequestErrorCode };
+type NewRequest = { type: RequestType; reason?: string; note?: string; details?: Record<string, unknown> };
 
-async function send(r: NewRequest): Promise<ActionResult> {
-  const me = await requireMember();
-  if (me.demo) return { ok: true }; // demo personas have no record to attach a request to
+async function send(me: PortalMember, r: NewRequest): Promise<SendResult> {
+  if (me.demo || !me.memberId) return { ok: true }; // demo personas have no record to attach a request to
   try {
-    await createRequest(me.email, r);
+    await createRequest({ memberId: me.memberId, type: r.type, reason: r.reason ?? null, note: r.note ?? null, details: r.details ?? null, source: "portal" });
     return { ok: true };
   } catch (err) {
-    if (err instanceof PortalApiError) return { ok: false, error: err.message };
+    // createRequest refuses a second open cancellation; anything else is unexpected.
+    if (r.type === "cancel" && /already an open cancellation/i.test((err as Error).message)) return { ok: false, code: "pending" };
     console.error("[portal] request failed", err);
-    return { ok: false, error: "Something went wrong sending your request. Please try again." };
+    return { ok: false, code: "failed" };
   }
 }
 
-/** One live request of each kind: the console only blocks a second *open* cancellation. */
-async function alreadyPending(me: PortalMember, type: NewRequest["type"]) {
+/** One live request of each kind: the console itself only blocks a second *open* cancellation. */
+async function alreadyPending(me: PortalMember, type: RequestType) {
   const reqs = await memberRequests(me);
   return Boolean(reqs?.some((r) => r.type === type && (r.status === "open" || r.status === "waiting_member")));
 }
-const PENDING_MSG = "You already have a request like this with Member Services. They'll reply on your home page.";
 
 const note = (v: unknown) => String(v ?? "").trim().slice(0, 2000) || undefined;
 
@@ -83,31 +84,31 @@ export async function requestCancelAction(input: { reason: string; note?: string
   const me = await requireMember();
   if (me.kind !== "individual") return { ok: false, error: "Your membership is through your group. Ask to leave the group instead." };
   if (me.storage.some((s) => s.held)) return { ok: false, error: "Please return your hold tags before cancelling." };
-  if (!CANCEL_REASONS.includes(input.reason)) return { ok: false, error: "Please pick a reason." };
-  if (await alreadyPending(me, "cancel")) return { ok: false, error: PENDING_MSG };
-  const ends = (await memberBilling(me))?.endsOn;
-  if (ends) return { ok: false, error: "Your membership is already set to end. Contact Member Services if you want to change that." };
-  return send({ type: "cancel", reason: input.reason, note: note(input.note) });
+  if (!CANCEL_REASONS.includes(input?.reason)) return { ok: false, error: "Please pick a reason." };
+  if (await alreadyPending(me, "cancel")) return { ok: false, error: REQUEST_ERRORS.pending };
+  if ((await memberBilling(me))?.endsOn) return { ok: false, error: "Your membership is already set to end. Contact Member Services if you want to change that." };
+  const res = await send(me, { type: "cancel", reason: input.reason, note: note(input.note) });
+  return res.ok ? res : { ok: false, error: REQUEST_ERRORS[res.code] };
 }
 
 export async function requestPlanChangeAction(fd: FormData) {
   const me = await requireMember();
   if (me.kind !== "individual") redirect("/portal");
   const plan = String(fd.get("plan") ?? "");
-  const addons = fd.getAll("addons").map(String).filter((a) => ADDON_CHOICES.some((x) => x.id === a));
+  const addons = [...new Set(fd.getAll("addons").map(String))].filter((a) => a !== "access24" && ADDON_CHOICES.some((x) => x.id === a));
   if (!PLAN_CHOICES.some((p) => p.key === plan)) redirect("/portal/membership/change?error=plan");
-  if (await alreadyPending(me, "plan_change")) redirect(`/portal/membership/change?error=${encodeURIComponent(PENDING_MSG)}`);
-  const res = await send({ type: "plan_change", plan, addons, note: note(fd.get("note")) });
-  if (!res.ok) redirect(`/portal/membership/change?error=${encodeURIComponent(res.error)}`);
+  if (await alreadyPending(me, "plan_change")) redirect("/portal/membership/change?error=pending");
+  const res = await send(me, { type: "plan_change", note: note(fd.get("note")), details: { plan, addons } });
+  if (!res.ok) redirect(`/portal/membership/change?error=${res.code}`);
   redirect("/portal/billing?requested=plan_change");
 }
 
 export async function requestLeaveGroupAction(fd: FormData) {
   const me = await requireMember();
   if (me.kind !== "group") redirect("/portal");
-  if (await alreadyPending(me, "group_remove")) redirect(`/portal/membership/cancel?error=${encodeURIComponent(PENDING_MSG)}`);
-  const res = await send({ type: "group_remove", note: note(fd.get("note")) });
-  if (!res.ok) redirect(`/portal/membership/cancel?error=${encodeURIComponent(res.error)}`);
+  if (await alreadyPending(me, "group_remove")) redirect("/portal/membership/cancel?error=pending");
+  const res = await send(me, { type: "group_remove", note: note(fd.get("note")) });
+  if (!res.ok) redirect(`/portal/membership/cancel?error=${res.code}`);
   redirect("/portal?requested=group_remove");
 }
 
@@ -118,7 +119,8 @@ export async function requestRemoveFromGroupAction(fd: FormData) {
   const roster = await groupRoster(me);
   const who = roster.find((r) => r.id === String(fd.get("who") ?? "") && r.id !== me.memberId)?.name;
   if (!who) redirect("/portal/group?error=pick");
-  const res = await send({ type: "other", note: `Group contact asks to remove ${who} from ${me.groupName}.${note(fd.get("note")) ? `\n${note(fd.get("note"))}` : ""}` });
-  if (!res.ok) redirect(`/portal/group?error=${encodeURIComponent(res.error)}`);
+  const extra = note(fd.get("note"));
+  const res = await send(me, { type: "other", note: `Group contact asks to remove ${who} from ${me.groupName}.${extra ? `\n${extra}` : ""}`.slice(0, 2000) });
+  if (!res.ok) redirect(`/portal/group?error=${res.code}`);
   redirect("/portal/group?requested=1");
 }

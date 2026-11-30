@@ -5,6 +5,7 @@ import { memberBilling, memberRequests, requireMember } from "@/lib/portal-membe
 import { PLAN_CHOICES, ADDON_CHOICES } from "@/lib/requests";
 import { PLANS, DISCOUNT_PLANS, ADDONS, type AddonId } from "@/lib/pricing";
 import { requestPlanChangeAction } from "@/app/portal/actions";
+import { requestError } from "@/lib/portal-errors";
 import { Alert, Panel } from "@/components/portal/ui";
 
 // Listed prices from the sign-up form. Staff see Stripe's exact preview before approving.
@@ -34,7 +35,7 @@ export default async function ChangePlan({ searchParams }: { searchParams: Promi
     <div className="mx-auto max-w-2xl space-y-5">
       <Link href="/portal/billing" className="text-sm text-nf-blue">← Plan &amp; billing</Link>
       <h1 className="font-display text-3xl font-semibold uppercase tracking-wide text-nf-navy">Change plan</h1>
-      {error && <Alert tone="red" title="Request not sent">{error === "plan" ? "Please pick a plan." : error}</Alert>}
+      {requestError(error) && <Alert tone="red" title="Request not sent">{requestError(error)}</Alert>}
       {pending ? (
         <Panel>
           <p className="text-sm text-[#33424a]">You already have a plan change waiting for Member Services. They&apos;ll reply on your billing page.</p>

@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { niceDate } from "@/lib/portal-mock";
 import { groupRoster, requireMember } from "@/lib/portal-member";
 import { requestRemoveFromGroupAction } from "@/app/portal/actions";
+import { requestError } from "@/lib/portal-errors";
 import { Alert, GhostLink, Panel, Pill, toneFor } from "@/components/portal/ui";
 
 export default async function Group({ searchParams }: { searchParams: Promise<{ requested?: string; error?: string }> }) {
@@ -18,7 +19,7 @@ export default async function Group({ searchParams }: { searchParams: Promise<{ 
         <h1 className="font-display text-3xl font-semibold uppercase tracking-wide text-nf-navy">{me.groupName}</h1>
       </div>
       {requested && <Alert tone="blue" title="Request sent">Member Services will confirm the removal and reply on your home page.</Alert>}
-      {error && <Alert tone="red" title="Request not sent">{error === "pick" ? "Please pick someone from your group." : error}</Alert>}
+      {requestError(error) && <Alert tone="red" title="Request not sent">{requestError(error)}</Alert>}
       <Panel title={`Members (${roster.length})`} action={<a href="/join/membership-sign-up?type=group" className="nf-btn text-sm">Invite link</a>}>
         <ul className="divide-y divide-[#eef2f4]">
           {roster.map((r) => (

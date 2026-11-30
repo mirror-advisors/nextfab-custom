@@ -12,7 +12,6 @@ import { db, type Row } from "./store";
 import { stripe, siteUrl } from "./integration";
 import { customerBilling, ensurePortalConfig } from "./admin-stripe";
 import { sessionMember } from "./portal-auth";
-import { listRequests, type MemberRequest } from "./portal-api";
 import { currentPersona, demoEnabled, type Billing, type Persona } from "./portal-mock";
 
 const str = (v: unknown) => (v == null ? "" : String(v));
@@ -129,8 +128,8 @@ export const memberBilling = cache(async (me: PortalMember): Promise<Billing | n
 
 // ---------- Stripe Customer Portal ----------
 // Uses the console's locked-down configuration: members can update their card and see
-// invoices there, nothing else. Cancelling and plan changes go through staff (requests
-// API), and email can't change because it is the member's sign-in and request key.
+// invoices there, nothing else. Cancelling and plan changes go through staff (member requests),
+// and email can't change because it is the member's sign-in.
 /** A one-time link into Stripe's hosted Customer Portal for this member. */
 export async function billingPortalUrl(me: PortalMember): Promise<string> {
   if (me.demo) return "/portal/billing/stripe";
@@ -157,11 +156,27 @@ export async function groupRoster(me: PortalMember): Promise<{ id: string; name:
 }
 
 // ---------- account requests ----------
-/** The member's requests to staff, newest first. Null if the console couldn't be reached. */
+// Staff handle these in the console (/admin/requests). The portal reads and creates them
+// with the same code, always for the member in the session.
+export type RequestType = "cancel" | "plan_change" | "group_remove" | "other";
+export type RequestStatus = "open" | "waiting_member" | "approved" | "rejected";
+export type MemberRequest = {
+  id: string; type: RequestType; status: RequestStatus; reason: string | null; note: string | null;
+  details: { plan?: string; addons?: string[] } | null; reply: string | null;
+  effective_date: string | null; created_at: string; decided_at: string | null;
+};
+
+/** The member's requests to staff, newest first. Null if they couldn't be loaded. */
 export const memberRequests = cache(async (me: PortalMember): Promise<MemberRequest[] | null> => {
-  if (me.demo) return [];
+  if (me.demo || !me.memberId) return [];
   try {
-    return await listRequests(me.email);
+    const rows = await db.list("member_requests", { eq: { member_id: me.memberId }, order: "created_at" });
+    return rows.map((r) => ({
+      id: r.id, type: r.type as RequestType, status: r.status as RequestStatus,
+      reason: (r.reason as string) ?? null, note: (r.note as string) ?? null,
+      details: (r.details as MemberRequest["details"]) ?? null, reply: (r.decision_note as string) ?? null,
+      effective_date: (r.effective_date as string) ?? null, created_at: r.created_at, decided_at: (r.decided_at as string) ?? null,
+    }));
   } catch (err) {
     console.error("[portal] couldn't load requests", err);
     return null;

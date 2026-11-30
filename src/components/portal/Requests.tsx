@@ -1,5 +1,5 @@
 import { PLAN_CHOICES, ADDON_CHOICES, REQUEST_LABEL } from "@/lib/requests";
-import type { MemberRequest } from "@/lib/portal-api";
+import type { MemberRequest } from "@/lib/portal-member";
 import { niceDate } from "@/lib/portal-mock";
 import { openBillingPortalAction } from "@/app/portal/actions";
 import { Panel, Pill } from "./ui";
