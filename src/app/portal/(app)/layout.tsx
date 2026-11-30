@@ -2,13 +2,15 @@ import Link from "next/link";
 import type { Metadata } from "next";
 import { Logo } from "@/components/SiteHeader";
 import PortalNav from "@/components/portal/PortalNav";
-import { PERSONAS, currentPersona } from "@/lib/portal-mock";
+import { PERSONAS } from "@/lib/portal-mock";
+import { requireMember } from "@/lib/portal-member";
+import { signOutAction } from "../actions";
 
 export const metadata: Metadata = { title: "Member Portal | NextFab" };
 export const dynamic = "force-dynamic";
 
 export default async function PortalLayout({ children }: { children: React.ReactNode }) {
-  const me = await currentPersona();
+  const me = await requireMember();
   const items = [
     { href: "/portal", label: "Home", icon: "home" },
     me.kind === "individual" && { href: "/portal/billing", label: "Billing", icon: "card" },
@@ -21,10 +23,10 @@ export default async function PortalLayout({ children }: { children: React.React
 
   return (
     <div className="min-h-screen bg-[#f3f7f9] pb-24 lg:pb-10">
-      {/* Prototype-only bar: view the portal as each mock member */}
-      <div className="bg-[#fff8e6] text-[12.5px] text-[#6b5310]">
+      {/* Demo-only bar (PORTAL_DEMO=1): view the portal as each mock member */}
+      {me.demo && <div className="bg-[#fff8e6] text-[12.5px] text-[#6b5310]">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1.5">
-          <span className="font-semibold">Prototype · mock data</span>
+          <span className="font-semibold">Demo · mock data</span>
           <span className="hidden sm:inline">View as:</span>
           {Object.values(PERSONAS).map((p) => (
             <Link key={p.id} href={`/portal/demo?as=${p.id}`} className={`rounded px-1.5 py-0.5 ${p.id === me.id ? "bg-[#f3df9f] font-semibold" : "underline-offset-2 hover:underline"}`}>
@@ -32,7 +34,7 @@ export default async function PortalLayout({ children }: { children: React.React
             </Link>
           ))}
         </div>
-      </div>
+      </div>}
 
       <header className="bg-nf-navy text-white">
         <div className="mx-auto flex h-16 max-w-6xl items-center gap-4 px-4">
@@ -41,9 +43,9 @@ export default async function PortalLayout({ children }: { children: React.React
             <span className="hidden border-l border-white/25 pl-3 text-sm uppercase tracking-[.14em] text-nf-ice sm:inline">Member Portal</span>
           </Link>
           <div className="ml-auto flex items-center gap-3 text-sm">
-            <span className="hidden text-white/80 sm:inline">#{me.memberNumber}</span>
-            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-nf-blue font-semibold">{me.first[0]}{me.last[0]}</span>
-            <Link href="/portal/login" className="text-white/70 hover:text-white">Sign out</Link>
+            {me.memberNumber !== "pending" && <span className="hidden text-white/80 sm:inline">#{me.memberNumber}</span>}
+            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-nf-blue font-semibold">{me.first[0]}{me.last[0] ?? ""}</span>
+            <form action={signOutAction}><button className="text-white/70 hover:text-white">Sign out</button></form>
           </div>
         </div>
       </header>

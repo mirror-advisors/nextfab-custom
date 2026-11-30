@@ -165,8 +165,10 @@ export async function cardUpdateLink(customerId: string) {
   return session.url;
 }
 
+// Shared with the member portal (src/lib/portal-member.ts): card update and invoice history
+// only. Cancelling, plan changes and email changes go through staff, never through Stripe.
 let portalConfigId: string | null = null;
-async function ensurePortalConfig() {
+export async function ensurePortalConfig() {
   if (portalConfigId) return portalConfigId;
   const s = need();
   const list = await s.billingPortal.configurations.list({ active: true, limit: 50 });

@@ -1,10 +1,11 @@
-import { currentPersona, niceDate } from "@/lib/portal-mock";
+import { niceDate } from "@/lib/portal-mock";
+import { requireMember } from "@/lib/portal-member";
 import { GhostLink, Panel, Pill, ProtoNote, toneFor } from "@/components/portal/ui";
 
 const STEPS = ["Member 2+ months", "Apply", "Safety call", "Insurance certificate", "Approved"];
 
 export default async function Access() {
-  const me = await currentPersona();
+  const me = await requireMember();
   const a = me.access24;
   const reached = { "Not eligible yet": 0, Eligible: 1, Applied: 2, Approved: 5 }[a.status];
   return (
@@ -20,7 +21,7 @@ export default async function Access() {
           ))}
         </ol>
         <p className="text-sm text-[#33424a]">{a.note}</p>
-        <p className="mt-1 text-sm text-[#5b6b73]">Eligible from {niceDate(a.eligibleFrom)}.</p>
+        {a.eligibleFrom && a.status !== "Approved" && <p className="mt-1 text-sm text-[#5b6b73]">Eligible from {niceDate(a.eligibleFrom)}.</p>}
         <div className="mt-4 flex flex-wrap gap-2">
           {a.status === "Eligible" && <a href="/join/24-hour-access" className="nf-btn text-sm">Apply for 24-hour access</a>}
           {a.status === "Approved" && <span className="nf-btn text-sm">Safety buddy finder</span>}

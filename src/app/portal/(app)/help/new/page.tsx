@@ -44,7 +44,7 @@ export default async function NewRequest({ searchParams }: { searchParams: Promi
             <p className="mt-1 text-xs text-[#5b6b73]">iPhone photos are fine. We convert and shrink them for you.</p>
           </div>
           <button className="nf-btn w-full py-3 sm:w-auto">Send request</button>
-          <ProtoNote>the real build creates a Zoho Desk ticket on your contact; the category picks the department.</ProtoNote>
+          <ProtoNote>not connected yet. The real build creates a Zoho Desk ticket on your contact; the category picks the department.</ProtoNote>
         </form>
       </Panel>
     </div>

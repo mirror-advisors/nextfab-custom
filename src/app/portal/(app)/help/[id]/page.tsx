@@ -1,11 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { currentPersona } from "@/lib/portal-mock";
+import { requireMember } from "@/lib/portal-member";
 import { Panel, Pill, toneFor } from "@/components/portal/ui";
 
 export default async function TicketPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const me = await currentPersona();
+  const me = await requireMember();
   const t = me.tickets.find((x) => x.id === id);
   if (!t) notFound();
   return (

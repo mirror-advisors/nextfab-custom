@@ -1,11 +1,13 @@
 import Link from "next/link";
-import { currentPersona } from "@/lib/portal-mock";
+import { redirect } from "next/navigation";
+import { requireMember } from "@/lib/portal-member";
 import { Panel, ProtoNote } from "@/components/portal/ui";
 
-// Stand-in for Stripe's hosted Customer Portal (or Checkout in setup mode).
-// Real build: a server action that takes the signed-in member's Stripe customer → stripe.billingPortal.sessions.create({ customer, return_url, configuration }) → redirect.
+// Demo only: stand-in for Stripe's hosted Customer Portal. Real members are sent to
+// Stripe by openBillingPortalAction (src/app/portal/actions.ts).
 export default async function StripeStandIn({ searchParams }: { searchParams: Promise<{ mode?: string }> }) {
-  const me = await currentPersona();
+  const me = await requireMember();
+  if (!me.demo) redirect("/portal/billing");
   const { mode } = await searchParams;
   return (
     <div className="mx-auto max-w-lg space-y-4">

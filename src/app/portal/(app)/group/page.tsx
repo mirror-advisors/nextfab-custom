@@ -1,31 +1,48 @@
 import { redirect } from "next/navigation";
-import { currentPersona, niceDate } from "@/lib/portal-mock";
-import { GhostLink, Panel, Pill, ProtoNote, toneFor } from "@/components/portal/ui";
+import { niceDate } from "@/lib/portal-mock";
+import { groupRoster, requireMember } from "@/lib/portal-member";
+import { requestRemoveFromGroupAction } from "@/app/portal/actions";
+import { Alert, GhostLink, Panel, Pill, toneFor } from "@/components/portal/ui";
 
-export default async function Group() {
-  const me = await currentPersona();
-  if (!me.isGroupContact || !me.roster) redirect("/portal");
+export default async function Group({ searchParams }: { searchParams: Promise<{ requested?: string; error?: string }> }) {
+  const me = await requireMember();
+  if (!me.isGroupContact) redirect("/portal");
+  const { requested, error } = await searchParams;
+  const roster = await groupRoster(me);
+  const others = roster.filter((r) => r.id !== me.memberId);
+
   return (
     <div className="space-y-5">
       <div>
         <p className="text-sm text-[#5b6b73]">Group</p>
         <h1 className="font-display text-3xl font-semibold uppercase tracking-wide text-nf-navy">{me.groupName}</h1>
       </div>
-      <Panel title={`Members (${me.roster.length})`} action={<a href="/join/membership-sign-up?type=group" className="nf-btn text-sm">Invite link</a>}>
+      {requested && <Alert tone="blue" title="Request sent">Member Services will confirm the removal and reply on your home page.</Alert>}
+      {error && <Alert tone="red" title="Request not sent">{error === "pick" ? "Please pick someone from your group." : error}</Alert>}
+      <Panel title={`Members (${roster.length})`} action={<a href="/join/membership-sign-up?type=group" className="nf-btn text-sm">Invite link</a>}>
         <ul className="divide-y divide-[#eef2f4]">
-          {me.roster.map((r) => (
-            <li key={r.name} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
+          {roster.map((r) => (
+            <li key={r.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">
               <span className="font-medium">{r.name}</span>
               <span className="flex items-center gap-3 text-[#5b6b73]">Joined {niceDate(r.joined)} <Pill tone={toneFor(r.status)}>{r.status}</Pill></span>
             </li>
           ))}
         </ul>
-        <div className="mt-4 flex flex-wrap gap-2">
-          <GhostLink href="/portal/help/new?category=Billing&subject=Remove%20a%20group%20member">Remove a member</GhostLink>
-          <GhostLink href="/portal/help/new?category=Billing&subject=Group%20invoice%20question">Group invoices</GhostLink>
-        </div>
+        <div className="mt-4"><GhostLink href="/portal/help/new?category=Billing&subject=Group%20invoice%20question">Group invoices</GhostLink></div>
       </Panel>
-      <ProtoNote>the invite link opens the group sign-up form with the group ID pre-filled. Removing a member is a request to Member Services, not a direct change.</ProtoNote>
+      {others.length > 0 && (
+        <Panel title="Remove someone from the group">
+          <form action={requestRemoveFromGroupAction} className="space-y-3">
+            <select name="who" required aria-label="Group member" className="nf-input" defaultValue="">
+              <option value="" disabled>Choose a member…</option>
+              {others.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+            </select>
+            <textarea name="note" rows={2} maxLength={1500} className="nf-input" placeholder="When should their access end? (optional)" />
+            <button className="nf-btn text-sm">Ask Member Services to remove them</button>
+            <p className="text-xs text-[#5b6b73]">This is a request: Member Services confirms it before anything changes.</p>
+          </form>
+        </Panel>
+      )}
     </div>
   );
 }

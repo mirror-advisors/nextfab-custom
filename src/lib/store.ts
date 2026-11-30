@@ -24,7 +24,8 @@ export type Table =
   | "inbox_state"
   | "member_requests"
   | "ai_notes"
-  | "ai_calls";
+  | "ai_calls"
+  | "portal_login_codes";
 
 type ListOpts = { eq?: Record<string, unknown>; order?: string; ascending?: boolean; limit?: number };
 
@@ -80,7 +81,7 @@ const UNIQUE: Partial<Record<Table, string[]>> = { members: ["email"], leads: ["
 // Any insert/update/delete made while a staff member is signed in (admin pages and
 // their server actions) is written to audit_log with the changed fields. Public
 // flows (sign-up form, portal) have no staff session and are not logged here.
-const NOT_AUDITED: Table[] = ["audit_log", "inbox_state", "staff", "ai_notes", "ai_calls"];
+const NOT_AUDITED: Table[] = ["audit_log", "inbox_state", "staff", "ai_notes", "ai_calls", "portal_login_codes"];
 async function autoAudit(op: "create" | "update" | "delete", table: Table, row: Row | null, before: Row | null, patch?: Record<string, unknown>) {
   if (NOT_AUDITED.includes(table)) return;
   try {
