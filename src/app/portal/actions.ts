@@ -5,20 +5,27 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { clientIp } from "@/lib/rate-limit";
 import { endSession, sendLoginCode, verifyLoginCode } from "@/lib/portal-auth";
-import { billingPortalUrl, requireMember, groupRoster, memberBilling, memberRequests, type PortalMember, type RequestType } from "@/lib/portal-member";
+import { billingPortalUrl, requireMember, groupRoster, memberBilling, memberRequests, type PortalMember, type RequestType, type MemberRequest } from "@/lib/portal-member";
+import { demoRequest, readDemoState, writeDemoState } from "@/lib/portal-demo";
 import { createRequest, CANCEL_REASONS, PLAN_CHOICES, ADDON_CHOICES } from "@/lib/requests";
 import { REQUEST_ERRORS, type RequestErrorCode } from "@/lib/portal-errors";
 
 const LOGIN_EMAIL = "nf_portal_login";
+const DEMO_CODE = "nf_portal_demo_code";
 const ip = async () => clientIp(await headers());
 
 // ---------- sign-in ----------
 export async function sendCodeAction(fd: FormData) {
   const email = String(fd.get("email") ?? "").trim().toLowerCase().slice(0, 200);
   const result = await sendLoginCode(email, await ip());
-  if (result === "unavailable") redirect("/portal/login?error=unavailable");
-  if (result === "slow") redirect("/portal/login?error=slow");
-  (await cookies()).set(LOGIN_EMAIL, email, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/portal", maxAge: 15 * 60 });
+  if (result.status === "unavailable") redirect("/portal/login?error=unavailable");
+  if (result.status === "slow") redirect("/portal/login?error=slow");
+  const jar = await cookies();
+  const opts = { httpOnly: true, sameSite: "lax" as const, secure: process.env.NODE_ENV === "production", path: "/portal", maxAge: 10 * 60 };
+  jar.set(LOGIN_EMAIL, email, { ...opts, maxAge: 15 * 60 });
+  // Demo only (codesOnScreen): the login page shows the code instead of an email.
+  if (result.demoCode) jar.set(DEMO_CODE, result.demoCode, opts);
+  else jar.delete({ name: DEMO_CODE, path: "/portal" });
   redirect("/portal/login?step=code");
 }
 
@@ -28,8 +35,10 @@ export async function verifyCodeAction(fd: FormData) {
   if (!email) redirect("/portal/login?error=expired");
   const result = await verifyLoginCode(email, String(fd.get("code") ?? ""), await ip());
   if (result === "ok") {
-    jar.delete(LOGIN_EMAIL);
+    jar.delete({ name: LOGIN_EMAIL, path: "/portal" });
+    jar.delete({ name: DEMO_CODE, path: "/portal" });
     jar.delete("nf_portal_demo");
+    jar.delete("nf_portal_demo_state");
     redirect("/portal");
   }
   redirect(result === "bad" ? "/portal/login?step=code&error=bad" : `/portal/login?error=${result}`);
@@ -37,7 +46,9 @@ export async function verifyCodeAction(fd: FormData) {
 
 export async function signOutAction() {
   await endSession();
-  (await cookies()).delete("nf_portal_demo");
+  const jar = await cookies();
+  jar.delete("nf_portal_demo");
+  jar.delete("nf_portal_demo_state");
   redirect("/portal/login");
 }
 
@@ -60,7 +71,14 @@ type SendResult = { ok: true } | { ok: false; code: RequestErrorCode };
 type NewRequest = { type: RequestType; reason?: string; note?: string; details?: Record<string, unknown> };
 
 async function send(me: PortalMember, r: NewRequest): Promise<SendResult> {
-  if (me.demo || !me.memberId) return { ok: true }; // demo personas have no record to attach a request to
+  if (me.demo) {
+    // Demo: keep the request in this browser's demo cookie so the pages show it back.
+    const state = await readDemoState(me.id);
+    state.requests = [demoRequest(r.type, { reason: r.reason, note: r.note, details: (r.details as MemberRequest["details"]) ?? null }), ...state.requests];
+    await writeDemoState(me.id, state);
+    return { ok: true };
+  }
+  if (!me.memberId) return { ok: true };
   try {
     await createRequest({ memberId: me.memberId, type: r.type, reason: r.reason ?? null, note: r.note ?? null, details: r.details ?? null, source: "portal" });
     return { ok: true };

@@ -3,7 +3,12 @@ import type { Metadata } from "next";
 import { Logo } from "@/components/SiteHeader";
 import PortalNav from "@/components/portal/PortalNav";
 import { PERSONAS } from "@/lib/portal-mock";
-import { requireMember } from "@/lib/portal-member";
+import { memberRequests, requireMember, type PortalMember } from "@/lib/portal-member";
+import { readDemoState } from "@/lib/portal-demo";
+import { REQUEST_LABEL } from "@/lib/requests";
+import DemoPanel from "@/components/portal/DemoPanel";
+import { stripeMode } from "@/lib/integration";
+import { demoDomain } from "@/lib/portal-auth";
 import { signOutAction } from "../actions";
 
 export const metadata: Metadata = { title: "Member Portal | NextFab" };
@@ -23,19 +28,6 @@ export default async function PortalLayout({ children }: { children: React.React
 
   return (
     <div className="min-h-screen bg-[#f3f7f9] pb-24 lg:pb-10">
-      {/* Demo-only bar (PORTAL_DEMO=1): view the portal as each mock member */}
-      {me.demo && <div className="bg-[#fff8e6] text-[12.5px] text-[#6b5310]">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-3 gap-y-1 px-4 py-1.5">
-          <span className="font-semibold">Demo · mock data</span>
-          <span className="hidden sm:inline">View as:</span>
-          {Object.values(PERSONAS).map((p) => (
-            <Link key={p.id} href={`/portal/demo?as=${p.id}`} className={`rounded px-1.5 py-0.5 ${p.id === me.id ? "bg-[#f3df9f] font-semibold" : "underline-offset-2 hover:underline"}`}>
-              {p.first} <span className="hidden md:inline">· {p.label}</span>
-            </Link>
-          ))}
-        </div>
-      </div>}
-
       <header className="bg-nf-navy text-white">
         <div className="mx-auto flex h-16 max-w-6xl items-center gap-4 px-4">
           <Link href="/portal" className="flex items-center gap-3">
@@ -50,10 +42,54 @@ export default async function PortalLayout({ children }: { children: React.React
         </div>
       </header>
 
-      <div className="mx-auto flex max-w-6xl gap-8 px-4 pt-6">
+      <div className="portal-shell mx-auto flex max-w-6xl gap-8 px-4 pt-6">
         <PortalNav items={items} />
         <main className="min-w-0 flex-1">{children}</main>
       </div>
+      {me.demo && <Demo me={me} />}
     </div>
+  );
+}
+
+const STATUS_WORDS: Record<string, string> = { open: "waiting for staff", waiting_member: "staff asked a question" };
+
+/** Demo-only presenter panel (PORTAL_DEMO=1). */
+async function Demo({ me }: { me: PortalMember }) {
+  const [state, requests] = await Promise.all([readDemoState(me.id), memberRequests(me)]);
+  const live = requests?.find((r) => r.status === "open" || r.status === "waiting_member");
+  const screens: { href: string; label: string; hint?: string }[] = [{ href: "/portal", label: "Home", hint: "banners, next charge, requests" }];
+  if (me.kind === "individual") {
+    screens.push(
+      { href: "/portal/billing", label: "Plan & billing", hint: "card, invoices, Stripe link" },
+      { href: "/portal/membership/change", label: "Change plan", hint: "request, staff approve" },
+      { href: "/portal/membership/cancel", label: "Cancel membership", hint: state.holdTags ? "blocked by hold tag" : "4-step flow" },
+    );
+  }
+  if (me.isGroupContact) screens.push({ href: "/portal/group", label: "Group roster", hint: "remove a member" });
+  if (me.kind === "group") screens.push({ href: "/portal/membership/cancel", label: "Leave group" });
+  if (me.kind === "subtenant") screens.push({ href: "/portal/workshop", label: "Workshop", hint: "notices, lease requests" });
+  screens.push({ href: "/portal/help", label: "Help desk" }, { href: "/portal/access", label: "24-hour access" });
+
+  const toggles = [
+    ...(me.kind === "individual"
+      ? [
+          { key: "failed", label: "Payment failed", on: state.failed },
+          { key: "noCard", label: "No card on file", on: state.noCard },
+          { key: "ends", label: "Cancellation approved", on: state.ends },
+        ]
+      : []),
+    { key: "holdTags", label: "Hold tags out", on: state.holdTags },
+  ];
+
+  return (
+    <DemoPanel
+      current={me.id}
+      personas={Object.values(PERSONAS).map((p) => ({ id: p.id, first: p.first, label: p.label }))}
+      screens={screens}
+      toggles={toggles}
+      pending={live ? { label: REQUEST_LABEL[live.type], status: STATUS_WORDS[live.status] ?? live.status } : null}
+      stripeMode={stripeMode}
+      demoDomain={demoDomain()}
+    />
   );
 }

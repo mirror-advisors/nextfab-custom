@@ -67,7 +67,7 @@ export default async function PortalHome({ searchParams }: { searchParams: Promi
                 <p className="text-sm text-[#5b6b73]">on {niceDate(b.nextCharge.date)} · {b.card ? `${b.card.brand} •••• ${b.card.last4}` : "no card on file"}</p>
               </>
             ) : (
-              <p className="text-sm text-[#5b6b73]">{b ? "No upcoming charge." : "We couldn't load your billing just now."}</p>
+              <p className="text-sm text-[#5b6b73]">{b ? "No upcoming charge." : !me.demo && !me.stripeCustomerId ? "No billing set up yet." : "We couldn't load your billing just now."}</p>
             )}
             {b && (
               <div className="mt-4 space-y-1 text-sm">

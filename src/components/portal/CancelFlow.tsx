@@ -101,7 +101,7 @@ export default function CancelFlow({ plan, addons, lastBilling, storage, reasons
         <div className="space-y-3">
           <h2 className="text-xl font-semibold text-nf-navy">Cancellation requested</h2>
           <p className="text-sm text-[#33424a]">Member Services will review it and reply on your home page. Your membership stays active until then; nothing is cancelled until they approve it.</p>
-          {demo && <p className="rounded-md border border-dashed border-[#b9cbd4] bg-[#f6fafc] px-3 py-2 text-xs text-[#4a5a62]">Demo: nothing was sent.</p>}
+          {demo && <p className="rounded-md border border-dashed border-[#b9cbd4] bg-[#f6fafc] px-3 py-2 text-xs text-[#4a5a62]">Demo: kept in this browser only. Use the Demo panel to reply as staff.</p>}
           <Link href="/portal" className="nf-btn text-sm">Back to home</Link>
         </div>
       )}

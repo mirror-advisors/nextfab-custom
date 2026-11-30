@@ -8,6 +8,11 @@
 // The "portal:" prefix keeps a staff cookie (same secret, same shape) from ever passing
 // as a member cookie, and the other way round.
 //
+// Demo mode (PORTAL_DEMO=1, Stripe not live): for demo addresses only (@example.com, or
+// PORTAL_DEMO_EMAIL_DOMAIN) the code is shown on the page instead of emailed. Those
+// sessions are marked ("<id>.<exp>.d.<hmac of 'portal-demo:…'>"), last 12 hours, and stop
+// working as soon as demo codes are off. Every other address gets the same neutral answer.
+//
 // Every portal page AND server action resolves the member from this cookie. Email,
 // member ID and Stripe customer are never taken from the browser.
 import "server-only";
@@ -18,6 +23,8 @@ import { atomic, db, normEmail, type Row } from "./store";
 import { sessionSecret } from "./auth";
 import { rateLimit } from "./rate-limit";
 import { mailConfigured, sendEmail } from "./mailer";
+import { demoEnabled } from "./portal-mock";
+import { stripeMode } from "./integration";
 
 export const MEMBER_COOKIE = "nf_member";
 const SESSION_MS = 14 * 24 * 60 * 60 * 1000;
@@ -31,8 +38,20 @@ const sameString = (a: string, b: string) => {
 };
 const codeHash = (email: string, code: string) => hmac(`portal-code:${email}:${code}`);
 
-/** False in production until an email provider is connected: sign-in can't work without one. */
-export const signInAvailable = () => mailConfigured();
+// ---------- demo codes ----------
+const DEMO_SESSION_MS = 12 * 60 * 60 * 1000;
+export const demoDomain = () => (process.env.PORTAL_DEMO_EMAIL_DOMAIN || "example.com").trim().toLowerCase().replace(/^@/, "");
+export const isDemoEmail = (email: string) => normEmail(email).endsWith(`@${demoDomain()}`);
+/** Demo codes are on: PORTAL_DEMO=1 and Stripe isn't on live keys. */
+export const demoCodesActive = () => demoEnabled() && stripeMode !== "live";
+/**
+ * Show this address's sign-in code on the page (no email). Demo addresses only: anyone who
+ * types the address gets in, so it must never apply to a real person's email.
+ */
+export const codesOnScreen = (email: string) => demoCodesActive() && isDemoEmail(email);
+
+/** Whether the sign-in form is offered at all: email is connected, or demo codes are on. */
+export const signInAvailable = () => mailConfigured() || demoCodesActive();
 
 const WINDOW_MS = 15 * 60_000;
 const CODES_PER_EMAIL = 3;   // per 15 minutes, counted in the database (shared by all instances)
@@ -66,20 +85,31 @@ const spendCode = (id: string) =>
     return true;
   });
 
-export type SendResult = "sent" | "slow" | "unavailable";
+export type SendResult = { status: "sent"; demoCode?: string } | { status: "slow" } | { status: "unavailable" };
 
 /** Emails a code if the address belongs to a member. Returns "sent" either way. */
 export async function sendLoginCode(rawEmail: string, ip = "unknown"): Promise<SendResult> {
-  if (!signInAvailable()) return "unavailable";
+  if (!signInAvailable()) return { status: "unavailable" };
   const email = normEmail(rawEmail);
-  if (!email.includes("@")) return "sent";
+  if (!email.includes("@")) return { status: "sent" };
   // Cheap per-instance guard first (also covers emails that aren't members), then the real limits.
-  if (!rateLimit(`portal-code-ip:${ip}`, CODES_PER_IP, WINDOW_MS)) return "slow";
+  if (!rateLimit(`portal-code-ip:${ip}`, CODES_PER_IP, WINDOW_MS)) return { status: "slow" };
   const [byEmail, byIp] = await Promise.all([recentCodes({ email }), ip === "unknown" ? [] : recentCodes({ ip })]);
-  if (byEmail.length >= CODES_PER_EMAIL || byIp.length >= CODES_PER_IP) return "slow";
+  if (byEmail.length >= CODES_PER_EMAIL || byIp.length >= CODES_PER_IP) return { status: "slow" };
+  // No way to deliver a code to a real address yet: same answer, nothing created.
+  const onScreen = codesOnScreen(email);
+  if (!mailConfigured() && !onScreen) return { status: "sent" };
 
   const member = await db.findOne("members", { email });
-  if (!member) return "sent";
+  if (!member) {
+    // A dead row (already used, can't be guessed) so the per-email limit counts the same for
+    // everyone; otherwise "too many tries" on the 4th request would reveal who is a member.
+    await db.rawInsert("portal_login_codes", {
+      email, member_id: null, code_hash: hmac(`unused:${crypto.randomUUID()}`), ip,
+      expires_at: new Date().toISOString(), attempts: MAX_TRIES, used_at: new Date().toISOString(),
+    });
+    return { status: "sent" };
+  }
 
   // Only the newest code works.
   for (const old of await unusedCodes(email)) await spendCode(old.id);
@@ -88,12 +118,14 @@ export async function sendLoginCode(rawEmail: string, ip = "unknown"): Promise<S
     email, member_id: member.id, code_hash: codeHash(email, code), ip,
     expires_at: new Date(Date.now() + CODE_MS).toISOString(), attempts: 0, used_at: null,
   });
-  await sendEmail({
-    to: email,
-    subject: `${code} is your NextFab sign-in code`,
-    text: `Your NextFab member portal sign-in code is ${code}.\nIt expires in 10 minutes. If you didn't ask for it, you can ignore this email.`,
-  });
-  return "sent";
+  if (mailConfigured() && !onScreen) {
+    await sendEmail({
+      to: email,
+      subject: `${code} is your NextFab sign-in code`,
+      text: `Your NextFab member portal sign-in code is ${code}.\nIt expires in 10 minutes. If you didn't ask for it, you can ignore this email.`,
+    });
+  }
+  return { status: "sent", demoCode: onScreen ? code : undefined };
 }
 
 export type VerifyResult = "ok" | "bad" | "expired" | "slow";
@@ -114,14 +146,18 @@ export async function verifyLoginCode(rawEmail: string, rawCode: string, ip = "u
   }
   // Only one request can use the code, so it can't start two sessions.
   if (!(await spendCode(row.id))) return "expired";
-  await startSession(String(row.member_id));
+  await startSession(String(row.member_id), codesOnScreen(email));
   return "ok";
 }
 
-async function startSession(memberId: string) {
-  const exp = String(Date.now() + SESSION_MS);
-  (await cookies()).set(MEMBER_COOKIE, `${memberId}.${exp}.${hmac(`portal:${memberId}.${exp}`)}`, {
-    httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: SESSION_MS / 1000,
+async function startSession(memberId: string, demo: boolean) {
+  const ms = demo ? DEMO_SESSION_MS : SESSION_MS;
+  const exp = String(Date.now() + ms);
+  const value = demo
+    ? `${memberId}.${exp}.d.${hmac(`portal-demo:${memberId}.${exp}`)}`
+    : `${memberId}.${exp}.${hmac(`portal:${memberId}.${exp}`)}`;
+  (await cookies()).set(MEMBER_COOKIE, value, {
+    httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: ms / 1000,
   });
 }
 
@@ -133,9 +169,16 @@ export async function endSession() {
 export const sessionMember = cache(async (): Promise<Row | null> => {
   const raw = (await cookies()).get(MEMBER_COOKIE)?.value;
   if (!raw) return null;
-  const [id, exp, sig] = raw.split(".");
-  if (!id || !exp || !sig || !sameString(hmac(`portal:${id}.${exp}`), sig)) return null;
+  const parts = raw.split(".");
+  const demo = parts.length === 4 && parts[2] === "d";
+  if (!demo && parts.length !== 3) return null;
+  const [id, exp] = parts, sig = parts[parts.length - 1];
+  if (!id || !exp || !sig || !sameString(hmac(`${demo ? "portal-demo" : "portal"}:${id}.${exp}`), sig)) return null;
   const expMs = Number(exp);
-  if (!Number.isFinite(expMs) || expMs < Date.now() || expMs > Date.now() + SESSION_MS + 60_000) return null;
-  return db.get("members", id);
+  if (!Number.isFinite(expMs) || expMs < Date.now() || expMs > Date.now() + (demo ? DEMO_SESSION_MS : SESSION_MS) + 60_000) return null;
+  // A demo session only lasts while demo codes are on, and only for a demo address.
+  if (demo && !demoCodesActive()) return null;
+  const member = await db.get("members", id);
+  if (demo && member && !isDemoEmail(String(member.email ?? ""))) return null;
+  return member;
 });
