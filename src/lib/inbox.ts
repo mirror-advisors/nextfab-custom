@@ -4,12 +4,13 @@
 // was snoozed or marked done; it also holds manual items such as refund requests.
 import { db, type Row } from "./store";
 import { failedInvoices, memberByCustomer } from "./admin-stripe";
+import { ago, closeStaleSignups, signupState, PAYING_NOW_MIN } from "./unpaid";
 
 export type InboxKind = "payment_failed" | "unpaid_signup" | "signup_error" | "access24" | "refund_request" | "member_request" | "group_approval" | "discount_check";
 
 export const KIND_LABEL: Record<InboxKind, string> = {
   payment_failed: "Payment failed",
-  unpaid_signup: "Signed, not paid",
+  unpaid_signup: "Unpaid sign-up",
   signup_error: "Sign-up error",
   access24: "24-hour request",
   refund_request: "Refund approval",
@@ -33,10 +34,11 @@ export type InboxItem = {
   payload?: Record<string, unknown>;
 };
 
-const UNPAID_AFTER_MIN = 30;
+const UNPAID_AFTER_MIN = PAYING_NOW_MIN;
 const name = (r: Row | null | undefined) => (r ? `${r.first_name ?? ""} ${r.last_name ?? ""}`.trim() || String(r.email ?? "") : "Unknown");
 
 export async function inboxItems(): Promise<InboxItem[]> {
+  await closeStaleSignups().catch((err) => console.error("[unpaid] couldn't close stale sign-ups", err));
   const [signups, access24, state, invoices, requests, pendingGroup] = await Promise.all([
     db.list("signups", { limit: 300 }),
     db.list("access24_requests", { eq: { status: "Requested" } }),
@@ -67,8 +69,8 @@ export async function inboxItems(): Promise<InboxItem[]> {
       });
     } else if (s.status === "pending_payment" && new Date(String(s.updated_at ?? s.created_at)).getTime() < cutoff) {
       items.push({
-        key: `signup-unpaid:${s.id}`, kind: "unpaid_signup", title: "Signed the agreement but hasn't paid",
-        detail: `${String(s.type).replace("-", " ")} sign-up${s.coupon_code ? ` · coupon ${s.coupon_code}` : ""}`,
+        key: `signup-unpaid:${s.id}`, kind: "unpaid_signup", title: "Didn't finish paying",
+        detail: `Signed ${ago(s.created_at)} · ${signupState(s).key === "unpaid_link_expired" ? "payment link expired, send a new one" : "payment link still works"} · ${String(s.type).replace("-", " ")} sign-up${s.coupon_code ? ` · coupon ${s.coupon_code}` : ""}`,
         memberId: (s.member_id as string) ?? null, memberName: name(s), amount: Number(s.total ?? 0),
         since: String(s.updated_at ?? s.created_at), href: `/admin/signups/${s.id}`,
       });

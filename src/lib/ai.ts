@@ -25,7 +25,7 @@ import { db, DuplicateError } from "./store";
 const MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
 const ENDPOINT = (m: string) => `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`;
 // Bump when a prompt changes, so old saved answers aren't reused.
-const PROMPT_VERSION = "5";
+const PROMPT_VERSION = "6";
 
 const DAILY_LIMIT = Math.max(0, Number(process.env.AI_DAILY_LIMIT ?? 300) || 0);
 const MAX_TEXT_CHARS = 40_000;

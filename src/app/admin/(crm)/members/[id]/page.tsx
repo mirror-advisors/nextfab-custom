@@ -19,6 +19,7 @@ import CopyLink from "@/components/admin/CopyLink";
 import { Badge, Card, DL, PageHead, fmtDate, fmtDateTime, statusTone } from "@/components/admin/ui";
 import { MemberBriefPanel, PhotoCheck } from "@/components/admin/ai/Panels";
 import { memberFacts } from "@/lib/ai-features";
+import { ago, signupState } from "@/lib/unpaid";
 
 // AI panels stream in after the page; give them time to answer.
 export const maxDuration = 60;
@@ -55,6 +56,7 @@ export default async function MemberDetail({ params, searchParams }: { params: P
   const bill = billing && !("error" in billing) ? billing : null;
   const billErr = billing && "error" in billing ? billing.error : null;
   const unpaid = signups.find((s) => s.status === "pending_payment" || s.integration_status === "Error");
+  const neverPaid = !unpaid ? signups.find((s) => s.status === "never_paid") : undefined;
   const myRefundRequests = refundRequests.filter((r) => (r.payload as Record<string, unknown>)?.member_id === id);
   const back = `/admin/members/${id}`;
 
@@ -251,9 +253,16 @@ export default async function MemberDetail({ params, searchParams }: { params: P
         )}
         {unpaid && (
           <div className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-amber-900">
-            <p className="flex-1"><b>Signed, not paid</b> · {String(unpaid.type).replace("-", " ")} sign-up on {fmtDate(unpaid.created_at)} · {money(Number(unpaid.total ?? 0))} due{unpaid.integration_error ? ` · ${unpaid.integration_error}` : ""}</p>
+            <p className="flex-1"><b>{unpaid.status === "pending_payment" ? "Didn't finish paying" : "Payment couldn't start"}</b> · signed {ago(unpaid.created_at)} · {String(unpaid.type).replace("-", " ")} sign-up · {money(Number(unpaid.total ?? 0))} due{unpaid.status === "pending_payment" ? ` · ${signupState(unpaid).key === "unpaid_link_expired" ? "payment link expired" : "payment link still works"}` : ""}{unpaid.integration_error ? ` · ${unpaid.integration_error}` : ""}</p>
             <Link href={`/admin/signups/${unpaid.id}`} className="rounded border border-amber-300 bg-white px-3 py-1.5 text-sm">Open sign-up</Link>
             {can(me, "send_links") && <form action={sendPaymentLink}><input type="hidden" name="signup" value={unpaid.id} /><button className="rounded bg-nf-navy px-3 py-1.5 text-sm text-white">New payment link</button></form>}
+          </div>
+        )}
+        {neverPaid && (
+          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-gray-200 bg-gray-50 p-4 text-gray-700">
+            <p className="flex-1"><b>Never paid</b> · signed {fmtDate(neverPaid.created_at)} · {String(neverPaid.type).replace("-", " ")} sign-up · {money(Number(neverPaid.total ?? 0))}. Closed after a week without payment; kept for the records.</p>
+            <Link href={`/admin/signups/${neverPaid.id}`} className="rounded border border-gray-300 bg-white px-3 py-1.5 text-sm">Open sign-up</Link>
+            {can(me, "send_links") && <form action={sendPaymentLink}><input type="hidden" name="signup" value={neverPaid.id} /><button className="rounded bg-nf-navy px-3 py-1.5 text-sm text-white">Reopen with a new payment link</button></form>}
           </div>
         )}
         {bill && !bill.card && bill.subscription && <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-amber-900"><b>No card on file.</b> Send a card-update link before the next invoice.</div>}

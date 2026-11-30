@@ -10,6 +10,7 @@ import { stripe } from "@/lib/integration";
 import ConfirmSubmit from "@/components/admin/ConfirmSubmit";
 import CopyLink from "@/components/admin/CopyLink";
 import { Badge, Card, DL, PageHead, fmtDate, fmtDateTime, statusTone } from "@/components/admin/ui";
+import { ago, signupState, linkExpiresAt } from "@/lib/unpaid";
 import { DiscountProofCheck, PhotoCheck } from "@/components/admin/ai/Panels";
 import { aiEnabled } from "@/lib/ai";
 
@@ -85,10 +86,12 @@ export default async function SignupDetail({ params, searchParams }: { params: P
       />
 
       <div className={`mb-6 flex flex-wrap items-center gap-4 rounded-lg border p-4 ${s.integration_status === "Error" ? "border-red-200 bg-red-50" : "border-gray-200 bg-white"}`}>
-        <div className="flex gap-2"><Badge tone={statusTone(s.status)}>{String(s.status).replace("_", " ")}</Badge><Badge tone={statusTone(s.integration_status)}>Integration: {String(s.integration_status)}</Badge></div>
+        <div className="flex gap-2"><Badge tone={signupState(s).tone}>{signupState(s).label}</Badge><Badge tone={statusTone(s.integration_status)}>Integration: {String(s.integration_status)}</Badge></div>
+        {s.status === "pending_payment" && <p className="text-sm text-gray-600">Signed {ago(s.created_at)}. {signupState(s).key === "unpaid_link_expired" ? "The payment link has expired; send a new one." : `The payment link works until ${fmtDateTime(new Date(linkExpiresAt(s)).toISOString())}.`}</p>}
+        {s.status === "never_paid" && <p className="text-sm text-gray-600">Closed after a week without payment. Sending a new payment link reopens it.</p>}
         {Boolean(s.integration_error) && <p className="text-sm text-red-800">{String(s.integration_error)}</p>}
         <div className="ml-auto flex flex-wrap gap-2">
-          {can(me, "send_links") && s.status !== "paid" && s.status !== "complete" && Number(s.total ?? 0) >= 0 && <form action={link}><button className="rounded bg-nf-blue px-3 py-1.5 text-sm text-white">New payment link</button></form>}
+          {can(me, "send_links") && s.status !== "paid" && s.status !== "complete" && Number(s.total ?? 0) >= 0 && <form action={link}><button className="rounded bg-nf-blue px-3 py-1.5 text-sm text-white">{s.status === "never_paid" ? "Reopen with a new payment link" : "New payment link"}</button></form>}
           {can(me, "retry_signup") && s.status !== "paid" && s.status !== "complete" && <form action={retry}><button className="rounded bg-nf-navy px-3 py-1.5 text-sm text-white">Retry integration</button></form>}
           {can(me, "manage_staff") && s.status === "pending_payment" && <form action={paid}><ConfirmSubmit label="Mark as paid" confirm="Mark paid without a Stripe payment" /></form>}
         </div>

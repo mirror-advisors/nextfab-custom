@@ -182,7 +182,12 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
 
       <div className="bg-white p-5 shadow-sm sm:p-8">
         {errors._form && <div role="alert" className="mb-6 border-l-4 border-red-500 bg-red-50 p-4 text-sm text-red-800">{errors._form}</div>}
-        {resume && <div className="mb-6 border-l-4 border-nf-sky bg-nf-mist p-4 text-sm">Welcome back — we&apos;ve restored your saved entries. Please re-sign below to continue.</div>}
+        {resume && (
+          <div role="status" className="mb-6 border-l-4 border-nf-sky bg-nf-mist p-4">
+            <p className="text-lg font-medium text-nf-navy">You&apos;re almost a member.</p>
+            <p className="mt-1 text-sm">Your agreement is saved and no payment has gone through yet. Check your details, sign again at the bottom, and continue to payment.</p>
+          </div>
+        )}
 
         {type === "membership" && (
           <Section n={1} title="Choose your plan" sub="Prices update automatically as you choose.">

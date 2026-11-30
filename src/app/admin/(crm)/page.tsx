@@ -5,11 +5,13 @@ import { db } from "@/lib/store";
 import { money } from "@/lib/pricing";
 import { Badge, Card, PageHead, Table, fmtDateTime, statusTone } from "@/components/admin/ui";
 import DailyBrief from "@/components/admin/ai/DailyBrief";
+import { closeStaleSignups, signupState } from "@/lib/unpaid";
 
 export const maxDuration = 60;
 
 export default async function Dashboard() {
   const me = await requireStaff();
+  await closeStaleSignups().catch(() => 0);
   const attention = can(me, "inbox") ? await openCount() : 0;
   const [signups, leads, members, access24] = await Promise.all([db.list("signups"), db.list("leads"), db.list("members"), db.list("access24_requests")]);
   const access24Open = access24.filter((r) => r.status === "Requested").length;
@@ -22,7 +24,7 @@ export default async function Dashboard() {
   const stats: [string, string | number, string, string?][] = [
     ["Active members", active.length, "/admin/members"],
     ["Open leads", activeLeads.length, "/admin/leads"],
-    ["Awaiting payment", pending.length, "/admin/signups"],
+    ["Unpaid sign-ups", pending.length, "/admin/signups?filter=pending_payment"],
     ["New monthly revenue", money(mrr), "/admin/signups"],
   ];
 
@@ -62,7 +64,7 @@ export default async function Dashboard() {
                 <td className="px-4 py-3"><Link className="font-medium text-nf-blue" href={`/admin/signups/${s.id}`}>{String(s.first_name)} {String(s.last_name)}</Link></td>
                 <td className="px-4 py-3 capitalize">{String(s.type).replace("-", " ")}</td>
                 <td className="px-4 py-3">{money(Number(s.total ?? 0))}</td>
-                <td className="px-4 py-3"><Badge tone={statusTone(s.status)}>{String(s.status).replace("_", " ")}</Badge></td>
+                <td className="px-4 py-3"><Badge tone={signupState(s).tone}>{signupState(s).label}</Badge></td>
                 <td className="px-4 py-3"><Badge tone={statusTone(s.integration_status)}>{String(s.integration_status)}</Badge></td>
                 <td className="px-4 py-3 text-gray-500">{fmtDateTime(s.created_at)}</td>
               </tr>

@@ -44,6 +44,7 @@ const BRIEF_TASK = `Write a brief for a staff member who just opened this member
 - summary: what matters right now (payment problems, unpaid sign-up, open requests, approvals waiting, cancellation, 24-hour access). If all is well, say so in one sentence.
 - next_steps: use the names of the buttons staff have in the console when they fit: "Card-update link", "New payment link", "Retry now", "Approve group membership", "Open sign-up", "Requests page", "Refund". Don't suggest anything the facts don't support.
 - urgent = money is failing or the member can't use the space; needs_attention = something is waiting on staff; ok = nothing to do.
+- Sign-up statuses: pending_payment = signed but hasn't paid yet (needs_attention, not urgent); never_paid = closed after a week without payment, kept for the records (mention it calmly; staff can reopen it with a new payment link).
 - message.body: greet the member by first name, explain plainly what they need to do (if anything), and sign off "NextFab Member Services". If a link is needed, write "[link]" where staff will paste it.`;
 
 /** Facts for the brief. Leaves out address, phone, date of birth and emergency contact on purpose. */

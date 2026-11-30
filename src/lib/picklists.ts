@@ -18,7 +18,7 @@ export const LEAD_STATUSES = [
   "Not Qualified", "Closed Lead",
 ];
 
-export const MEMBERSHIP_STATUSES = ["Active", "Pending Approval", "Inactive", "Unpaid", "Pending Payment", "Cancelled"];
+export const MEMBERSHIP_STATUSES = ["Active", "Pending Approval", "Inactive", "Unpaid", "Pending Payment", "Never paid", "Cancelled"];
 
 export const MEMBERSHIP_TYPES = [
   "Month-to-Month", "Annual Contract", "Six-Month Bundle", "Discounted Month-to-Month",
