@@ -3,7 +3,8 @@ import { db, normEmail } from "@/lib/store";
 import { validateJunior } from "@/lib/validation";
 
 export async function POST(req: Request) {
-  const fd = await req.formData();
+  const fd = await req.formData().catch(() => null);
+  if (!fd) return NextResponse.json({ ok: false, errors: { _form: "Something went wrong sending the form. Please try again." } }, { status: 400 });
   const f: Record<string, string> = {};
   fd.forEach((v, k) => (f[k] = String(v).trim()));
   const errors = validateJunior(f);

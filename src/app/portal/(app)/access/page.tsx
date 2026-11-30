@@ -22,7 +22,7 @@ export default async function Access() {
         <p className="text-sm text-[#33424a]">{a.note}</p>
         <p className="mt-1 text-sm text-[#5b6b73]">Eligible from {niceDate(a.eligibleFrom)}.</p>
         <div className="mt-4 flex flex-wrap gap-2">
-          {a.status === "Eligible" && <span className="nf-btn text-sm">Apply for 24-hour access</span>}
+          {a.status === "Eligible" && <a href="/join/24-hour-access" className="nf-btn text-sm">Apply for 24-hour access</a>}
           {a.status === "Approved" && <span className="nf-btn text-sm">Safety buddy finder</span>}
           <GhostLink href="/portal/help/new?category=Door%20%2F%20access">Report a door or fob problem</GhostLink>
         </div>

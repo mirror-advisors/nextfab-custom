@@ -12,8 +12,15 @@ const stripeKey = process.env.STRIPE_SECRET_KEY;
 export const stripe = stripeKey ? new Stripe(stripeKey) : null;
 export const stripeMode = stripeKey ? (stripeKey.startsWith("sk_live") ? "live" : "test") : "mock";
 
+/** An error whose message is safe and useful to show the member (not a system failure). */
+export class UserFacingError extends Error {}
+
 export function siteUrl() {
-  return process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
+  // Stripe sends members back here after paying, so it must be the real site in production.
+  if (process.env.NEXT_PUBLIC_SITE_URL) return process.env.NEXT_PUBLIC_SITE_URL.replace(/\/$/, "");
+  const vercel = process.env.VERCEL_ENV === "production" ? process.env.VERCEL_PROJECT_PRODUCTION_URL : process.env.VERCEL_URL;
+  if (vercel) return `https://${vercel}`;
+  return "http://localhost:3005";
 }
 
 // ---- Stripe catalog: our quote line keys → Stripe Price IDs (lookup_key "nf_<key>") ----
@@ -34,13 +41,20 @@ async function stripePrices(): Promise<Map<string, Stripe.Price>> {
   return byKey;
 }
 
-const productId = (p: Stripe.Price) => (typeof p.product === "string" ? p.product : p.product.id);
+export const productId = (p: Stripe.Price) => (typeof p.product === "string" ? p.product : p.product.id);
+
+/** Catalog key → Stripe Price (cached 5 min). Shared with the staff console. */
+export const catalogPrices = () => stripePrices();
+export const catalogNames = () => Object.fromEntries(Object.entries(CATALOG).map(([k, v]) => [k, v.name]));
 
 // ---- Coupons: members type a Stripe promotion code (preferred) or a coupon ID ----
 function fromStripeCoupon(code: string, coupon: Stripe.Coupon, byProduct: Map<string, string>, minimum?: number | null): Coupon | null {
   if (!coupon.valid) return null;
   if (coupon.amount_off && coupon.currency && coupon.currency !== "usd") return null;
   const products = coupon.applies_to?.products ?? null;
+  const keys = products ? products.map((id) => byProduct.get(id)).filter((k): k is string => Boolean(k)) : null;
+  // Limited to products that aren't in our catalog: it would show a discount Stripe won't give.
+  if (products && products.length && !keys?.length) return null;
   return {
     code,
     name: coupon.name ?? null,
@@ -48,7 +62,7 @@ function fromStripeCoupon(code: string, coupon: Stripe.Coupon, byProduct: Map<st
     percent_off: coupon.percent_off ?? null,
     duration: coupon.duration as Coupon["duration"],
     duration_in_months: coupon.duration_in_months ?? null,
-    applies_to: products ? products.map((id) => byProduct.get(id)).filter((k): k is string => Boolean(k)) : null,
+    applies_to: keys,
     minimum_amount: minimum ?? null,
   };
 }
@@ -63,9 +77,17 @@ export async function resolveCoupon(code: string): Promise<{ coupon: Coupon; dis
     const prices = await stripePrices();
     const byProduct = new Map([...prices].map(([k, p]) => [productId(p), k]));
     // 1) A promotion code: the customer-facing code, case-insensitive in Stripe.
-    const promos = await stripe.promotionCodes.list({ code: c, active: true, limit: 1, expand: ["data.promotion.coupon"] });
-    const promo = promos.data[0];
+    const promos = await stripe.promotionCodes.list({ code: c, limit: 10, expand: ["data.promotion.coupon"] });
+    const promo = promos.data.find((p) => p.active);
+    // A code that exists but is paused or expired is not valid, even if a coupon has the same ID.
+    if (!promo && promos.data.length) return null;
     if (promo) {
+      // Stripe enforces these at checkout too, but checking here gives the member a clear "not valid"
+      // instead of a failed payment page.
+      const now = Math.floor(Date.now() / 1000);
+      if (promo.expires_at && promo.expires_at < now) return null;
+      if (promo.max_redemptions && promo.times_redeemed >= promo.max_redemptions) return null;
+      if (promo.customer) return null; // restricted to one specific customer: not for the public form
       const raw = (promo as unknown as { promotion?: { coupon?: string | Stripe.Coupon }; coupon?: string | Stripe.Coupon }).promotion?.coupon
         ?? (promo as unknown as { coupon?: string | Stripe.Coupon }).coupon;
       const coupon = typeof raw === "string" ? await stripe.coupons.retrieve(raw, { expand: ["applies_to"] }) : raw;
@@ -76,14 +98,8 @@ export async function resolveCoupon(code: string): Promise<{ coupon: Coupon; dis
       const out = full ? fromStripeCoupon(promo.code, full, byProduct, min) : null;
       return out ? { coupon: out, discount: { promotion_code: promo.id } } : null;
     }
-    // 2) A raw coupon ID (staff-made coupons without a promotion code).
-    try {
-      const coupon = await stripe.coupons.retrieve(c, { expand: ["applies_to"] });
-      const out = fromStripeCoupon(coupon.id, coupon, byProduct);
-      return out ? { coupon: out, discount: { coupon: coupon.id } } : null;
-    } catch {
-      return null;
-    }
+    // Raw coupon IDs are not accepted: they skip every promotion-code limit (pause, expiry, max uses).
+    return null;
   }
   const row = await db.findOne("coupons", { code: c.toUpperCase() });
   if (!row || row.active === false) return null;
@@ -110,20 +126,24 @@ const MEMBER_FIELDS = [
   "ec_first_name", "ec_last_name", "ec_phone",
 ] as const;
 
+// Profile changes from a sign-up are applied in markPaid, after payment. Until then an existing
+// member's record is left exactly as it is: anyone can type any email into the public form.
+function profileFromSignup(s: Row, existing: Row | null) {
+  const fields: Record<string, unknown> = {};
+  for (const k of MEMBER_FIELDS) if (s[k] !== undefined && s[k] !== null && s[k] !== "") fields[k] = s[k];
+  // A Maker Series course doesn't change an existing membership type or group.
+  if (s.type !== "maker-series" || !existing?.membership_type) fields.membership_type = membershipTypeFor(s);
+  if (s.type === "group" && s.group_id) fields.group_id = s.group_id;
+  // Only move 24-hour access forward, never back (an Approved member stays Approved).
+  if (s.addon_access24 && (!existing?.access24_status || existing.access24_status === "Not Requested")) fields.access24_status = "Notify When Eligible";
+  return fields;
+}
+
 async function upsertMember(s: Row): Promise<{ member: Row; created: boolean }> {
   const email = normEmail(s.email);
-  const fields: Record<string, unknown> = {};
-  for (const k of MEMBER_FIELDS) if (s[k] !== undefined && s[k] !== "") fields[k] = s[k];
-  fields.membership_type = membershipTypeFor(s);
-  fields.group_id = s.group_id || null;
-  if (s.addon_access24) fields.access24_status = "Notify When Eligible";
-
   const existing = await db.findOne("members", { email });
-  if (existing) {
-    // Never downgrade an active member to "Pending Payment" because they re-submitted.
-    if (existing.membership_status !== "Active") fields.membership_status = "Pending Payment";
-    return { member: await db.update("members", existing.id, fields), created: false };
-  }
+  if (existing) return { member: existing, created: false };
+  const fields = profileFromSignup(s, null);
 
   const lead = await db.findOne("leads", { email });
   const fromLead: Record<string, unknown> = {};
@@ -151,14 +171,17 @@ async function upsertMember(s: Row): Promise<{ member: Row; created: boolean }> 
 
 export async function runIntegration(signupId: string): Promise<{ redirect: string; signup: Row }> {
   let s = (await db.get("signups", signupId))!;
+  // A paid sign-up is final: re-running it must not reset it to "pending" or "error".
+  if (s.status === "paid" || s.status === "complete") return { redirect: `/join/thank-you?t=${s.resume_token}`, signup: s };
   try {
     const { member } = await upsertMember(s);
     s = await db.update("signups", s.id, { member_id: member.id });
 
     const group = s.group_id ? await db.get("groups", String(s.group_id)) : null;
     if (group?.is_subtenant) {
-      await db.update("members", member.id, { membership_status: "Active", membership_start_date: today() });
+      // Subtenants don't pay here, so staff confirm them before they become Active.
       s = await db.update("signups", s.id, { status: "complete", integration_status: "Success", integration_error: null });
+      await applySignupToMember(s);
       return { redirect: `/join/thank-you?t=${s.resume_token}`, signup: s };
     }
 
@@ -174,6 +197,8 @@ export async function runIntegration(signupId: string): Promise<{ redirect: stri
       checkoutUrl = session.url;
       sessionId = session.id;
     } else {
+      // The demo checkout marks people paid without money: never use it in production.
+      if (process.env.NODE_ENV === "production") throw new Error("Stripe isn't configured (STRIPE_SECRET_KEY is missing), so payment couldn't start.");
       sessionId = `mock_cs_${s.resume_token}`;
       customerId = customerId || `mock_cus_${member.id.slice(0, 8)}`;
       await db.update("members", member.id, { stripe_customer_id: customerId });
@@ -190,6 +215,8 @@ export async function runIntegration(signupId: string): Promise<{ redirect: stri
     return { redirect: checkoutUrl, signup: s };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    // Something the member can fix (already a member, already paid): don't flag it as a system error.
+    if (err instanceof UserFacingError) throw err;
     s = await db.update("signups", s.id, { status: "error", integration_status: "Error", integration_error: msg });
     throw Object.assign(new Error(msg), { signup: s });
   }
@@ -199,7 +226,7 @@ export async function runIntegration(signupId: string): Promise<{ redirect: stri
 //  - Prices come from the Stripe catalog by lookup key, so Stripe reports show real products.
 //  - Anything recurring is a subscription, even when today's total is $0 (100% coupon,
 //    $0 group membership): the subscription still has to exist and the card is saved.
-//    Setup mode is only used for a $0 one-time order.
+//    A $0 one-time order is refused (it would bypass coupon limits).
 //  - The coupon is re-checked here and passed as a promotion code, so Stripe enforces
 //    its limits (expiry, max redemptions, first-time only).
 //  - A re-submitted sign-up expires its earlier open session, so one person can't
@@ -222,18 +249,31 @@ async function createCheckout(s: Row, member: Row, existingCustomer: string | nu
   }
   if (member.stripe_customer_id !== customerId) await db.update("members", member.id, { stripe_customer_id: customerId });
 
-  const prev = s.stripe_session_id ? String(s.stripe_session_id) : "";
-  if (prev.startsWith("cs_")) {
-    const old = await stripe.checkout.sessions.retrieve(prev).catch(() => null);
-    if (old?.status === "complete") throw new Error("This sign-up has already been paid.");
-    if (old?.status === "open") await stripe.checkout.sessions.expire(prev).catch(() => null);
-  }
-
   const lines = ((s.quote_lines as QuoteLine[]) ?? []).filter((l) => l.amount > 0 || l.key === "group_membership");
   if (!lines.length) throw new Error("Nothing to charge: the sign-up has no plan, course or group.");
   const recurring = s.interval === "month" || s.interval === "6 months";
   const total = Number(s.total ?? 0);
-  const mode: Stripe.Checkout.SessionCreateParams.Mode = recurring ? "subscription" : total > 0 ? "payment" : "setup";
+  // A $0 one-time order would skip Stripe's coupon limits entirely (no discount is redeemed in setup mode).
+  if (!recurring && total <= 0) throw new UserFacingError("This order comes to $0. Please contact Member Services to enroll.");
+  const mode: Stripe.Checkout.SessionCreateParams.Mode = recurring ? "subscription" : "payment";
+
+  // One membership per person: a second recurring subscription would bill them twice every month.
+  if (recurring) {
+    const subs = await stripe.subscriptions.list({ customer: customerId, status: "all", limit: 20 });
+    const live = subs.data.find((x) => ["active", "trialing", "past_due", "unpaid"].includes(x.status)
+      && x.items.data.some((i) => /^nf_(plan_|discounted_|group_membership)/.test(i.price.lookup_key ?? "")));
+    if (live) throw new UserFacingError("You already have an active NextFab membership. To change your plan, contact Member Services or use the member portal.");
+  }
+  // One open payment page per person: expire every earlier one (other tabs, double clicks, resubmits).
+  const open = await stripe.checkout.sessions.list({ customer: customerId, status: "open", limit: 20 });
+  for (const old of open.data) {
+    try {
+      await stripe.checkout.sessions.expire(old.id);
+    } catch {
+      const again = await stripe.checkout.sessions.retrieve(old.id);
+      if (again.status === "complete") throw new UserFacingError("A payment for your sign-up just went through. Check your email before trying again.");
+    }
+  }
 
   const prices = await stripePrices();
   const lineItems = lines.map((l) => {
@@ -265,15 +305,11 @@ async function createCheckout(s: Row, member: Row, existingCustomer: string | nu
     adaptive_pricing: { enabled: false },
     success_url: successUrl,
     cancel_url: cancelUrl,
-    ...(mode === "setup"
-      ? { currency: "usd", setup_intent_data: { metadata: meta } }
-      : {
-          line_items: lineItems,
-          ...(resolved?.discount ? { discounts: [resolved.discount] } : {}),
-          ...(mode === "subscription"
-            ? { payment_method_collection: "always" as const, subscription_data: { metadata: meta, description: membershipTypeFor(s) || "NextFab membership" } }
-            : { payment_intent_data: { metadata: meta, description: String(s.course_name ?? "Maker Series course") }, invoice_creation: { enabled: true } }),
-        }),
+    line_items: lineItems,
+    ...(resolved?.discount ? { discounts: [resolved.discount] } : {}),
+    ...(mode === "subscription"
+      ? { payment_method_collection: "always" as const, subscription_data: { metadata: meta, description: membershipTypeFor(s) || "NextFab membership" } }
+      : { payment_intent_data: { metadata: meta, description: String(s.course_name ?? "Maker Series course") }, invoice_creation: { enabled: true } }),
   });
   return { id: session.id, url: session.url!, customerId };
 }
@@ -292,16 +328,28 @@ export async function confirmCheckout(signupId: string, sessionId?: string | nul
 
 export async function markPaid(signupId: string) {
   const s = await db.get("signups", signupId);
-  if (!s || s.status === "paid") return s;
-  await db.update("signups", s.id, { status: "paid", paid_at: new Date().toISOString() });
-  if (s.member_id) {
-    const m = await db.get("members", String(s.member_id));
-    await db.update("members", String(s.member_id), {
-      membership_status: "Active",
-      membership_start_date: (m?.membership_start_date as string) || today(),
-    });
-  }
+  if (!s || s.status === "paid" || s.status === "complete") return s;
+  const paid = await db.update("signups", s.id, { status: "paid", paid_at: new Date().toISOString() });
+  await applySignupToMember(paid);
   return db.get("signups", signupId);
 }
 
-export const today = () => new Date().toISOString().slice(0, 10);
+/** Group membership needs staff approval: anyone can pick a group on the public form. */
+export const PENDING_GROUP = "Pending Approval";
+
+// After payment (or a subtenant's sign-up): copy the sign-up onto the member record.
+async function applySignupToMember(s: Row) {
+  if (!s.member_id) return;
+  const m = await db.get("members", String(s.member_id));
+  if (!m) return;
+  const fields = profileFromSignup(s, m);
+  const status = s.type === "group" ? (m.membership_status === "Active" ? "Active" : PENDING_GROUP) : "Active";
+  await db.update("members", m.id, {
+    ...fields,
+    membership_status: status,
+    membership_start_date: (m.membership_start_date as string) || today(),
+  });
+}
+
+/** Today's date in Philadelphia (the server runs in UTC). */
+export const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "America/New_York" });

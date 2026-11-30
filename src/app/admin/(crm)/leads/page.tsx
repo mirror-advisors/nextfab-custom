@@ -1,9 +1,11 @@
 import Link from "next/link";
+import { requireStaff } from "@/lib/auth";
 import { db } from "@/lib/store";
 import { LEAD_STATUSES } from "@/lib/picklists";
 import { Badge, NewButton, PageHead, Table, fmtDate, statusTone } from "@/components/admin/ui";
 
 export default async function Leads({ searchParams }: { searchParams: Promise<{ q?: string; status?: string; show?: string }> }) {
+  await requireStaff("view_members");
   const { q = "", status = "", show = "open" } = await searchParams;
   let rows = await db.list("leads");
   if (show === "open") rows = rows.filter((r) => !r.converted_at);

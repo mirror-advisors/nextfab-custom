@@ -1,4 +1,9 @@
 import Link from "next/link";
+import crypto from "crypto";
+import { requireStaff } from "@/lib/auth";
+import { audit } from "@/lib/audit";
+import { addAccess24Billing } from "@/lib/admin-stripe";
+import ConfirmSubmit from "@/components/admin/ConfirmSubmit";
 import { notFound, redirect } from "next/navigation";
 import { db, fileUrl, saveFile } from "@/lib/store";
 import { isAdmin } from "@/lib/auth";
@@ -19,6 +24,7 @@ async function guard(id: string) {
 }
 
 export default async function Access24Detail({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ e?: string; ok?: string }> }) {
+  await requireStaff("view_members");
   const { id } = await params;
   const sp = await searchParams;
   const req = await db.get("access24_requests", id);
@@ -35,6 +41,7 @@ export default async function Access24Detail({ params, searchParams }: { params:
 
   async function setStage(fd: FormData) {
     "use server";
+    await requireStaff("edit_members");
     const r = await guard(id);
     const s = str(fd, "status");
     if (!STAGES.includes(s)) back(id, "e=Unknown+status");
@@ -45,6 +52,7 @@ export default async function Access24Detail({ params, searchParams }: { params:
 
   async function addCall(fd: FormData) {
     "use server";
+    await requireStaff("edit_members");
     const r = await guard(id);
     const staff = str(fd, "staff_person"), at = str(fd, "called_at");
     if (!staff || !at) back(id, "e=Staff+person+and+call+time+are+required");
@@ -59,6 +67,7 @@ export default async function Access24Detail({ params, searchParams }: { params:
 
   async function saveOnboarding(fd: FormData) {
     "use server";
+    await requireStaff("edit_members");
     const r = await guard(id);
     const coiFile = fd.get("coi") as File | null;
     const patch: Record<string, unknown> = { eoc_rating: str(fd, "eoc_rating") || null, coi_end_date: str(fd, "coi_end_date") || null };
@@ -79,19 +88,36 @@ export default async function Access24Detail({ params, searchParams }: { params:
 
   async function approve(fd: FormData) {
     "use server";
+    const staff = await requireStaff("approve_access24");
     const r = await guard(id);
     const m = await db.get("members", String(r.member_id));
     const c = await db.list("access24_safety_calls", { eq: { request_id: id } });
     const missing = requirements(r, m!, c).filter((x) => !x.done);
     if (missing.length) back(id, `e=${encodeURIComponent(`Can't approve yet. Missing: ${missing.map((x) => x.label).join(", ")}`)}`);
-    const by = str(fd, "decided_by") || "Staff";
+    const by = str(fd, "decided_by") || staff.name;
+    // Start billing first: if it fails, nothing is approved and staff can fix it and try again.
+    let billed = "";
+    if (fd.get("start_billing") === "on") {
+      try {
+        const res = await addAccess24Billing(m?.stripe_customer_id as string, str(fd, "idem"));
+        await audit(staff, { action: "access24.billing", summary: res.summary, target_type: "member", target_id: String(r.member_id), member_id: String(r.member_id), amount: ACCESS24_PRICE });
+        billed = ` ${res.summary}.`;
+      } catch (err) {
+        back(id, `e=${encodeURIComponent(`Not approved: billing couldn't start (${(err as Error).message}). Fix it, or untick "Start billing" to approve without billing.`)}`);
+      }
+    }
     await db.update("access24_requests", id, { status: "Approved", decided_by: by, decided_at: new Date().toISOString(), decision_notes: str(fd, "decision_notes") || null });
     await db.update("members", String(r.member_id), { access24_status: "Approved", access24_response_date: today(), coi_end_date: r.coi_end_date, eoc_rating: r.eoc_rating });
-    back(id, "ok=Approved");
+    back(id, `ok=${encodeURIComponent(`Approved.${billed || " Billing not started."}`)}`);
   }
 
+  // One action per button: a missing button value must never pick an outcome.
+  async function deny(fd: FormData) { "use server"; fd.set("outcome", "Denied"); await close(fd); }
+  async function withdraw(fd: FormData) { "use server"; fd.set("outcome", "Withdrawn"); await close(fd); }
+  async function stay() { "use server"; back(id, ""); }
   async function close(fd: FormData) {
     "use server";
+    await requireStaff("edit_members");
     const r = await guard(id);
     const outcome = str(fd, "outcome");
     const notes = str(fd, "decision_notes");
@@ -116,7 +142,7 @@ export default async function Access24Detail({ params, searchParams }: { params:
         sub={`Requested ${fmtDateTime(req.created_at)}`}
         action={<Badge tone={statusTone(req.status)}>{String(req.status)}</Badge>}
       />
-      {sp.ok && <p className="mb-4 rounded bg-emerald-50 p-3 text-emerald-800">{sp.ok}.</p>}
+      {sp.ok && <p className="mb-4 rounded bg-emerald-50 p-3 text-emerald-800">{sp.ok}</p>}
       {sp.e && <p className="mb-4 rounded bg-red-50 p-3 text-red-800" role="alert">{sp.e}</p>}
 
       <div className="grid gap-6 xl:grid-cols-[1fr_340px]">
@@ -192,18 +218,20 @@ export default async function Access24Detail({ params, searchParams }: { params:
               </Card>
               <Card title="Decision">
                 <form action={approve} className="space-y-2">
-                  <input name="decided_by" placeholder="Your name" className="nf-input !py-1.5 text-sm" />
+                  <input type="hidden" name="idem" value={crypto.randomUUID()} />
                   <textarea name="decision_notes" placeholder="Notes (optional)" rows={2} className="nf-input text-sm" />
-                  <button disabled={!ready} className="nf-btn w-full text-sm disabled:cursor-not-allowed disabled:opacity-40">Approve 24-hour access</button>
+                  <label className="flex items-start gap-2 text-xs text-gray-600"><input type="checkbox" name="start_billing" defaultChecked className="mt-0.5" /> Start billing ${ACCESS24_PRICE}/month now (added to their Stripe subscription, prorated). How 24-hour access is billed is still to confirm with Ross.</label>
+                  {ready
+                    ? <ConfirmSubmit label="Approve 24-hour access" tone="primary" confirm={`Approve ${String(member.first_name)} for 24-hour access`} className="w-full" />
+                    : <button type="button" disabled className="nf-btn w-full cursor-not-allowed text-sm opacity-40">Approve 24-hour access</button>}
                   {!ready && <p className="text-xs text-gray-500">Complete every checklist item to approve.</p>}
-                  {ready && <p className="text-xs text-gray-500">Billing (${ACCESS24_PRICE}/month) isn&apos;t automatic yet. Add it in Stripe after approving.</p>}
                 </form>
-                <form action={close} className="mt-4 space-y-2 border-t border-gray-100 pt-4">
+                <form action={stay} className="mt-4 space-y-2 border-t border-gray-100 pt-4">
                   <input name="decided_by" placeholder="Your name" className="nf-input !py-1.5 text-sm" />
                   <textarea name="decision_notes" placeholder="Reason (required to deny)" rows={2} className="nf-input text-sm" />
                   <div className="flex gap-2">
-                    <button name="outcome" value="Denied" className="flex-1 rounded border border-red-300 py-1.5 text-sm text-red-700">Deny</button>
-                    <button name="outcome" value="Withdrawn" className="flex-1 rounded border border-gray-300 py-1.5 text-sm">Mark withdrawn</button>
+                    <button formAction={deny} className="flex-1 rounded border border-red-300 py-1.5 text-sm text-red-700">Deny</button>
+                    <button formAction={withdraw} className="flex-1 rounded border border-gray-300 py-1.5 text-sm">Mark withdrawn</button>
                   </div>
                 </form>
               </Card>

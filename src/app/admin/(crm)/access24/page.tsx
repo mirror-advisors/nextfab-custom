@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { requireStaff } from "@/lib/auth";
 import { db } from "@/lib/store";
 import { isOpen, requirements, today as todayNY } from "@/lib/access24";
 import { Badge, PageHead, Table, fmtDate, fmtDateTime, statusTone } from "@/components/admin/ui";
@@ -6,6 +7,7 @@ import { Badge, PageHead, Table, fmtDate, fmtDateTime, statusTone } from "@/comp
 const FILTERS = [["open", "Open"], ["Approved", "Approved"], ["Denied", "Denied"], ["all", "All"]];
 
 export default async function Access24List({ searchParams }: { searchParams: Promise<{ filter?: string; q?: string }> }) {
+  await requireStaff("view_members");
   const { filter = "open", q = "" } = await searchParams;
   const [all, members, calls] = await Promise.all([db.list("access24_requests"), db.list("members"), db.list("access24_safety_calls")]);
   const byId = Object.fromEntries(members.map((m) => [m.id, m]));

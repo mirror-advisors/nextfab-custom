@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { db, normEmail, saveFile, DuplicateError } from "@/lib/store";
-import { checkFile } from "@/lib/validation";
+import { checkFile, looksLikeAllowedFile } from "@/lib/validation";
 import { ACCESS24_RULES_VERSION, isOpen, validateAccess24 } from "@/lib/access24";
 
 // Existing member requests 24-hour access. Identity = email + date of birth,
@@ -10,14 +10,15 @@ import { ACCESS24_RULES_VERSION, isOpen, validateAccess24 } from "@/lib/access24
 const NO_MATCH = "We couldn't match that email and date of birth to a membership. Check both, or contact Member Services.";
 
 export async function POST(req: Request) {
-  const fd = await req.formData();
+  const fd = await req.formData().catch(() => null);
+  if (!fd) return NextResponse.json({ ok: false, errors: { _form: "Something went wrong sending the form. Please try again." } }, { status: 400 });
   const f: Record<string, string> = {};
   fd.forEach((v, k) => { if (typeof v === "string") f[k] = v.trim(); });
   const coi = fd.get("coi") as File | null;
   const hasCoi = Boolean(coi && coi.size > 0);
 
   const errors = validateAccess24(f, hasCoi);
-  const coiErr = hasCoi ? checkFile(coi) : null;
+  const coiErr = hasCoi ? checkFile(coi) ?? (looksLikeAllowedFile(new Uint8Array(await coi!.slice(0, 8).arrayBuffer())) ? null : "That file isn't a PNG, JPG, GIF or PDF.") : null;
   if (coiErr) errors.coi = coiErr;
   if (Object.keys(errors).length) return NextResponse.json({ ok: false, errors }, { status: 422 });
 

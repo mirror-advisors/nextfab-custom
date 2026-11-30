@@ -1,16 +1,26 @@
 "use client";
 import { useEffect, useRef } from "react";
 
+// Draw-to-sign pad. The canvas is only re-sized when its real width changes, and the
+// drawing is copied across: phones fire "resize" when the browser toolbar collapses on
+// scroll, and that used to wipe the signature right before the member pressed Continue.
 export default function SignaturePad({ onChange, invalid }: { onChange: (dataUrl: string) => void; invalid?: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const drawing = useRef(false);
   const dirty = useRef(false);
+  const lastWidth = useRef(0);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
 
   useEffect(() => {
     const c = ref.current!;
-    const resize = () => {
+    const setup = () => {
       const r = c.getBoundingClientRect();
+      if (!r.width || Math.round(r.width) === lastWidth.current) return;
       const dpr = window.devicePixelRatio || 1;
+      const keep = dirty.current ? c.toDataURL("image/png") : null;
+      const oldW = lastWidth.current;
+      lastWidth.current = Math.round(r.width);
       c.width = r.width * dpr;
       c.height = r.height * dpr;
       const ctx = c.getContext("2d")!;
@@ -19,13 +29,20 @@ export default function SignaturePad({ onChange, invalid }: { onChange: (dataUrl
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
       ctx.strokeStyle = "#0b1d27";
-      dirty.current = false;
-      onChange("");
+      if (keep) {
+        const img = new Image();
+        img.onload = () => {
+          const scale = oldW ? r.width / oldW : 1;
+          ctx.drawImage(img, 0, 0, (img.width / dpr) * scale, (img.height / dpr) * scale);
+          onChangeRef.current(c.toDataURL("image/png"));
+        };
+        img.src = keep;
+      }
     };
-    resize();
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
-  }, [onChange]);
+    setup();
+    window.addEventListener("resize", setup);
+    return () => window.removeEventListener("resize", setup);
+  }, []);
 
   const pos = (e: React.PointerEvent) => {
     const r = ref.current!.getBoundingClientRect();
@@ -66,12 +83,14 @@ export default function SignaturePad({ onChange, invalid }: { onChange: (dataUrl
           onPointerDown={down}
           onPointerMove={move}
           onPointerUp={up}
+          onPointerCancel={up}
           onPointerLeave={up}
-          aria-label="Signature pad: draw your signature"
+          role="img"
+          aria-label="Signature pad: draw your signature with a finger, stylus or mouse"
         />
         <span className="pointer-events-none absolute bottom-3 left-4 right-4 border-t border-gray-300 pt-1 text-xs text-gray-400">Sign above</span>
       </div>
-      <button type="button" onClick={clear} className="mt-2 text-sm text-nf-blue underline">Clear signature</button>
+      <button type="button" onClick={clear} className="mt-2 py-1 text-sm text-nf-blue underline">Clear signature</button>
     </div>
   );
 }

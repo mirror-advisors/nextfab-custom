@@ -17,10 +17,16 @@ export default function JuniorForm() {
     setErrors(errs);
     if (Object.keys(errs).length) return;
     setBusy(true);
-    const r = await fetch("/api/junior", { method: "POST", body: fd }).then((r) => r.json());
-    setBusy(false);
-    if (r.ok) setDone(true);
-    else setErrors(r.errors ?? { _form: "Something went wrong" });
+    try {
+      const res = await fetch("/api/junior", { method: "POST", body: fd });
+      const r = await res.json().catch(() => ({ ok: false }));
+      if (r.ok) setDone(true);
+      else setErrors(r.errors ?? { _form: "Something went wrong on our side. Please try again." });
+    } catch {
+      setErrors({ _form: "Network error. Your entries are still here. Please try again." });
+    } finally {
+      setBusy(false);
+    }
   }
 
   if (done)

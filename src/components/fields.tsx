@@ -13,8 +13,8 @@ export function Field({ label, name, error, required, children, hint, className 
     <div className={className}>
       <label htmlFor={name} className={`nf-label ${required ? "nf-req" : ""}`}>{label}</label>
       {children}
-      {hint && !error && <p className="mt-1 text-xs text-gray-500">{hint}</p>}
-      {error && <p className="nf-err" id={`${name}-err`} role="alert">{error}</p>}
+      {hint && !error && <p className="mt-1 text-xs text-gray-500" id={`${name}-hint`}>{hint}</p>}
+      {error && <p className="nf-err" id={`${name}-err`}>{error}</p>}
     </div>
   );
 }

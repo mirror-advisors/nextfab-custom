@@ -1,9 +1,9 @@
 import { readLocalFile } from "@/lib/store";
-import { isAdmin } from "@/lib/auth";
+import { can, currentStaff } from "@/lib/auth";
 
 // Local-mode file server (Supabase mode uses signed URLs instead). Staff only.
 export async function GET(_req: Request, { params }: { params: Promise<{ key: string[] }> }) {
-  if (!(await isAdmin())) return new Response("Unauthorized", { status: 401 });
+  if (!can(await currentStaff(), "view_members")) return new Response("Unauthorized", { status: 401 });
   const { key } = await params;
   const k = key.join("/");
   try {

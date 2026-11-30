@@ -94,7 +94,12 @@ export type Coupon = {
 export function couponSummary(c: Coupon, interval: Quote["interval"] = "month") {
   const off = c.percent_off ? `${c.percent_off}% off` : `${money(c.amount_off ?? 0)} off`;
   if (interval === "one-time" || !c.duration || c.duration === "once") return `${off} your ${interval === "one-time" ? "order" : "first payment"}`;
-  if (c.duration === "repeating") return `${off} for ${c.duration_in_months} month${c.duration_in_months === 1 ? "" : "s"}`;
+  if (c.duration === "repeating") {
+    // Stripe discounts each invoice inside the coupon's months: a 3-month coupon on a 6-month plan covers one payment.
+    const payments = Math.ceil((c.duration_in_months ?? 1) / (interval === "6 months" ? 6 : 1));
+    if (payments <= 1) return `${off} your first payment`;
+    return interval === "6 months" ? `${off} your first ${payments} payments` : `${off} for ${c.duration_in_months} months`;
+  }
   return `${off} every payment`;
 }
 
@@ -138,12 +143,12 @@ export function computeQuote(input: QuoteInput): Quote {
   } else {
     const plan = input.plan || "";
     if (plan === "discounted") {
-      if (input.discountPlan) {
+      if (input.discountPlan && Object.hasOwn(DISCOUNT_PLANS, input.discountPlan)) {
         const dp = DISCOUNT_PLANS[input.discountPlan];
         lines.push({ label: dp.label, amount: dp.price, key: `discounted_${input.discountPlan}` });
         interval = "month";
       }
-    } else if (plan) {
+    } else if (plan && Object.hasOwn(PLANS, plan)) {
       lines.push({ label: PLANS[plan].label, amount: PLANS[plan].price, key: `plan_${plan}` });
       interval = plan === "six_month" ? "6 months" : "month";
     }

@@ -4,7 +4,8 @@ import { ADDONS, PLANS, DISCOUNT_PLANS, money } from "@/lib/pricing";
 import { openCourses } from "@/lib/courses";
 
 export const metadata = { title: "NextFab | Join Our Makerspaces in Philadelphia, PA" };
-export const dynamic = "force-dynamic";
+// The course list changes rarely: rebuild this page at most every 5 minutes instead of on every visit.
+export const revalidate = 300;
 
 const CDN = "https://nextfab.com/wp-content/uploads";
 const SIGNUP = "/join/membership-sign-up";

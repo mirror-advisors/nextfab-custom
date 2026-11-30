@@ -1,6 +1,6 @@
 // Shared validation used by the sign-up form (instant feedback) and the API
 // (authoritative). Messages match the wording staff/members already know.
-import { DISCOUNT_TYPES, type SignupType } from "./pricing";
+import { ADDONS, DISCOUNT_PLANS, DISCOUNT_TYPES, PLANS, type SignupType } from "./pricing";
 
 export const MSG = {
   emailMismatch: "Emails do not match",
@@ -9,7 +9,18 @@ export const MSG = {
 
 export const ALLOWED_UPLOAD = ["image/png", "image/jpeg", "image/gif", "application/pdf"];
 export const ALLOWED_EXT = /\.(png|jpe?g|gif|pdf)$/i;
-export const MAX_UPLOAD = 5 * 1024 * 1024;
+// Vercel rejects request bodies over 4.5 MB, so one file can't be bigger than 4 MB.
+export const MAX_UPLOAD = 4 * 1024 * 1024;
+
+/** Server-side: does the file's content really look like PNG, JPEG, GIF or PDF? (The name and type can be faked.) */
+export function looksLikeAllowedFile(bytes: Uint8Array) {
+  const b = (i: number) => bytes[i];
+  if (b(0) === 0x89 && b(1) === 0x50 && b(2) === 0x4e && b(3) === 0x47) return true; // PNG
+  if (b(0) === 0xff && b(1) === 0xd8 && b(2) === 0xff) return true; // JPEG
+  if (b(0) === 0x47 && b(1) === 0x49 && b(2) === 0x46 && b(3) === 0x38) return true; // GIF
+  if (b(0) === 0x25 && b(1) === 0x50 && b(2) === 0x44 && b(3) === 0x46) return true; // %PDF
+  return false;
+}
 
 export function ageOn(dob: string, today = new Date()) {
   const d = new Date(dob + "T00:00:00");
@@ -23,7 +34,7 @@ export function ageOn(dob: string, today = new Date()) {
 export function checkFile(f: { name: string; type: string; size: number } | null | undefined): string | null {
   if (!f) return null;
   if (!(ALLOWED_UPLOAD.includes(f.type) || ALLOWED_EXT.test(f.name))) return "Unsupported file type. Use PNG, JPG, GIF or PDF.";
-  if (f.size > MAX_UPLOAD) return "File is larger than 5 MB.";
+  if (f.size > MAX_UPLOAD) return "File is larger than 4 MB.";
   return null;
 }
 
@@ -39,7 +50,16 @@ export type FieldErrors = Record<string, string>;
  * (either newly attached or already stored from an earlier attempt).
  */
 export function validateSignup(type: SignupType, f: SignupFields, files: { photo: boolean; proof: boolean; signature: boolean }): FieldErrors {
-  const e: FieldErrors = {};
+  // Values the browser can't be trusted to send correctly (picked from fixed lists).
+  const LIMITS: Record<string, number> = { first_name: 80, last_name: 80, preferred_name: 80, email: 254, confirm_email: 254, phone: 40, ec_phone: 40,
+    address_line1: 200, address_line2: 200, city: 100, state: 100, postal_code: 20, country: 100, ec_first_name: 80, ec_last_name: 80, discount_proof_link: 300, coupon_code: 64 };
+  const pre: FieldErrors = {};
+  for (const [k, max] of Object.entries(LIMITS)) if ((f[k] ?? "").length > max) pre[k] = `Keep this under ${max} characters`;
+  if (type === "membership" && f.plan && !Object.hasOwn(PLANS, f.plan)) pre.plan = "Please select a membership plan";
+  if (f.plan === "discounted" && f.discount_plan && !Object.hasOwn(DISCOUNT_PLANS, f.discount_plan)) pre.discount_plan = "Select a discounted plan";
+  for (const k of Object.keys(f)) if (k.startsWith("addon_") && !Object.hasOwn(ADDONS, k.slice(6))) pre[k] = "Unknown add-on";
+
+  const e: FieldErrors = { ...pre };
   const req = (k: string, label: string) => {
     if (!f[k]?.trim()) e[k] = `${label} is required`;
   };

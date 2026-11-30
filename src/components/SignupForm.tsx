@@ -8,6 +8,7 @@ import {
 } from "@/lib/pricing";
 import { MSG, ageOn, checkFile, validateSignup, type FieldErrors } from "@/lib/validation";
 import { DateSelect, Field, PhoneInput } from "./fields";
+import { shrinkImage } from "@/lib/shrink-image";
 import SignaturePad from "./SignaturePad";
 
 type Group = { id: string; name: string; code: string; is_subtenant: boolean };
@@ -45,6 +46,8 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
   const [couponInput, setCouponInput] = useState(initial.coupon_code ?? "");
   const [coupon, setCoupon] = useState<Coupon | null>(null);
   const [couponMsg, setCouponMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [checking, setChecking] = useState(false);
+  const couponLive = useRef(initial.coupon_code ?? "");
   const [email, setEmail] = useState(initial.email ?? "");
   const [confirmEmail, setConfirmEmail] = useState(initial.email ?? "");
   const [signature, setSignature] = useState("");
@@ -60,17 +63,34 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
   async function applyCoupon() {
     const code = couponInput.trim();
     if (!code) { setCoupon(null); setCouponMsg(null); return; }
+    setChecking(true);
     setCouponMsg({ ok: true, text: "Checking…" });
-    const r = await fetch("/api/coupon", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code }) }).then((r) => r.json());
-    if (r.valid) {
-      setCoupon(r.coupon);
-      setCouponMsg(null);
-      setErr("coupon_code");
-    } else {
-      setCoupon(null);
-      setCouponMsg({ ok: false, text: "Coupon not valid" });
+    try {
+      const res = await fetch("/api/coupon", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code }) });
+      const r = res.ok ? await res.json() : { valid: false, error: res.status === 429 ? "Too many tries. Wait a minute and try again." : "Couldn't check the coupon. Try again." };
+      // The member may have edited the code while we were checking: ignore the old answer.
+      if (couponLive.current.trim() !== code) return;
+      if (r.valid) {
+        setCoupon(r.coupon);
+        setCouponMsg(null);
+        setErr("coupon_code");
+      } else {
+        setCoupon(null);
+        setCouponMsg({ ok: false, text: r.error ?? "Coupon not valid" });
+      }
+    } catch {
+      if (couponLive.current.trim() === code) setCouponMsg({ ok: false, text: "Couldn't check the coupon. Check your connection and try again." });
+    } finally {
+      setChecking(false);
     }
   }
+
+  // Coming back to this page with the browser's Back button (Stripe → here): un-stick the button.
+  useEffect(() => {
+    const onShow = (e: PageTransitionEvent) => { if (e.persisted) setSubmitting(false); };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, []);
 
   // Coming back from the payment page: re-check the coupon that was on the sign-up.
   useEffect(() => {
@@ -114,14 +134,30 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
     setErrors(errs);
     if (Object.keys(errs).length) {
       const first = Object.keys(errs)[0];
-      document.getElementById(first)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      const el = document.getElementById(first);
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      const focusable = el?.matches("input,select,textarea") ? el : el?.querySelector<HTMLElement>("input:not([type=hidden]),select,textarea,canvas,[tabindex]");
+      focusable?.focus({ preventScroll: true });
       return;
     }
     if (!coupon) fd.delete("coupon_code");
     setSubmitting(true);
+    // Phone photos are often 3-8 MB; shrink them so the whole request stays under the host's limit.
+    for (const k of ["photo", "discount_proof"]) {
+      const f = fd.get(k);
+      if (f instanceof File && f.size > 0) fd.set(k, await shrinkImage(f));
+    }
+    const total = ["photo", "discount_proof"].reduce((a, k) => a + ((fd.get(k) as File | null)?.size ?? 0), 0);
+    if (total > 4 * 1024 * 1024) {
+      setErrors({ _form: "Your files are too large to send together (4 MB in total). Use a smaller photo or a smaller proof file." });
+      setSubmitting(false);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
     try {
       const res = await fetch("/api/signup", { method: "POST", body: fd });
-      const data = await res.json();
+      if (res.status === 413) throw Object.assign(new Error("too large"), { tooLarge: true });
+      const data = await res.json().catch(() => ({ ok: false, errors: { _form: res.status === 429 ? "Too many attempts. Wait a minute and try again." : "Something went wrong on our side. Your entries are still here. Please try again." } }));
       if (data.ok) {
         if (data.redirect.startsWith("http")) window.location.href = data.redirect;
         else router.push(data.redirect);
@@ -129,8 +165,11 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
       }
       setErrors(data.errors ?? { _form: "Something went wrong. Please try again." });
       window.scrollTo({ top: 0, behavior: "smooth" });
-    } catch {
-      setErrors({ _form: "Network error — your entries are still here. Please try again." });
+    } catch (err) {
+      setErrors({ _form: (err as { tooLarge?: boolean }).tooLarge
+        ? "Your files are too large to upload. Use a smaller photo (under 4 MB) and try again."
+        : "Network error. Your entries are still here. Please try again." });
+      window.scrollTo({ top: 0, behavior: "smooth" });
     }
     setSubmitting(false);
   }
@@ -149,7 +188,7 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
           <Section n={1} title="Choose your plan" sub="Prices update automatically as you choose.">
             <div id="plan" className="grid gap-3 sm:grid-cols-2">
               {(Object.keys(PLANS) as PlanId[]).map((id) => (
-                <label key={id} className={`cursor-pointer border-2 p-4 transition ${plan === id ? "border-nf-sky bg-nf-mist" : "border-gray-200 hover:border-gray-300"}`}>
+                <label key={id} className={`cursor-pointer border-2 p-4 transition has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-nf-sky ${plan === id ? "border-nf-sky bg-nf-mist" : "border-gray-200 hover:border-gray-300"}`}>
                   <input type="radio" name="plan" value={id} checked={plan === id} className="sr-only" onChange={() => {
                     setPlan(id); setErr("plan");
                     if (id === "six_month") setAddons((a) => ({ ...a, credits: false }));
@@ -182,7 +221,7 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
                     <input id="discount_proof_link" name="discount_proof_link" className="nf-input" defaultValue={v("discount_proof_link")} placeholder="https://… or @handle" aria-invalid={!!errors.discount_proof_link} />
                   </Field>
                 ) : discountType ? (
-                  <Field className="sm:col-span-2" label="Proof of eligibility" name="discount_proof" required error={errors.discount_proof} hint={initial.hasProof === "true" ? "A file is already on record — upload only to replace it." : "Student ID, military ID, educator badge, etc. PNG, JPG, GIF or PDF up to 5 MB."}>
+                  <Field className="sm:col-span-2" label="Proof of eligibility" name="discount_proof" required error={errors.discount_proof} hint={initial.hasProof === "true" ? "A file is already on record — upload only to replace it." : "Student ID, military ID, educator badge, etc. PNG, JPG, GIF or PDF up to 4 MB."}>
                     <input id="discount_proof" name="discount_proof" type="file" accept=".png,.jpg,.jpeg,.gif,.pdf" className="nf-input" onChange={onFile("discount_proof")} />
                   </Field>
                 ) : null}
@@ -196,12 +235,12 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
                   {(Object.keys(ADDONS) as AddonId[]).filter((id) => !(id === "credits" && plan === "six_month")).map((id) => (
                     <div key={id} className="flex flex-wrap items-center gap-4 p-4">
                       <div className="min-w-0 flex-1">
-                        <p className="font-medium">{ADDONS[id].label} <span className="text-nf-blue">{money(ADDONS[id].price)}/month</span></p>
+                        <p className="font-medium">{ADDONS[id].label} <span className="text-nf-blue">{plan === "six_month" ? `${money(ADDONS[id].price * 6)} / 6 months` : `${money(ADDONS[id].price)}/month`}</span></p>
                         <p className="text-sm text-gray-500">{ADDONS[id].details}</p>
                       </div>
                       <div className="flex overflow-hidden rounded-full border border-gray-300 text-sm">
                         {(["yes", "no"] as const).map((yn) => (
-                          <label key={yn} className={`cursor-pointer px-4 py-1.5 ${(addons[id] ? "yes" : "no") === yn ? "bg-nf-blue text-white" : "bg-white"}`}>
+                          <label key={yn} className={`cursor-pointer px-4 py-2.5 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-nf-sky ${(addons[id] ? "yes" : "no") === yn ? "bg-nf-blue text-white" : "bg-white"}`}>
                             <input type="radio" className="sr-only" name={`addon_${id}`} value={yn} checked={(addons[id] ? "yes" : "no") === yn} onChange={() => setAddons((a) => ({ ...a, [id]: yn === "yes" }))} />
                             {yn === "yes" ? (id === "access24" ? "Yes, notify me" : "Yes") : "No"}
                           </label>
@@ -235,7 +274,7 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
             ) : (
               <div id="course_id" className="grid gap-3">
                 {courses.map((c) => (
-                  <label key={c.id} className={`flex cursor-pointer items-center justify-between gap-4 border-2 p-4 ${courseId === c.id ? "border-nf-sky bg-nf-mist" : "border-gray-200 hover:border-gray-300"}`}>
+                  <label key={c.id} className={`flex cursor-pointer items-center justify-between gap-4 border-2 p-4 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-nf-sky ${courseId === c.id ? "border-nf-sky bg-nf-mist" : "border-gray-200 hover:border-gray-300"}`}>
                     <input type="radio" name="course_id" value={c.id} className="sr-only" checked={courseId === c.id} onChange={() => { setCourseId(c.id); setErr("course_id"); }} />
                     <span>
                       <span className="block font-medium">{c.name}</span>
@@ -278,8 +317,8 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
                 onChange={(iso) => setErr("dob", iso && ageOn(iso) < 18 ? MSG.underage : undefined)} />
             </Field>
             <Field label="Member ID photo" name="photo" required error={errors.photo}
-              hint={initial.hasPhoto === "true" ? "Photo already on file — upload only to replace it." : "Cropped face photo, shoulders up — not a driver's license. PNG, JPG, GIF or PDF, up to 5 MB."}>
-              <input id="photo" name="photo" type="file" accept=".png,.jpg,.jpeg,.gif,.pdf" capture="user" className="nf-input" onChange={onFile("photo")} aria-invalid={!!errors.photo} />
+              hint={initial.hasPhoto === "true" ? "Photo already on file — upload only to replace it." : "Cropped face photo, shoulders up, not a driver's license. PNG, JPG, GIF or PDF. Large phone photos are shrunk for you."}>
+              <input id="photo" name="photo" type="file" accept=".png,.jpg,.jpeg,.gif,.pdf" className="nf-input" onChange={onFile("photo")} aria-invalid={!!errors.photo} />
             </Field>
           </div>
 
@@ -320,8 +359,8 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
         </Section>
 
         <Section n={3} title="Review & sign">
-          <label className="nf-label">Terms & Conditions</label>
-          <div className="h-48 overflow-y-auto whitespace-pre-line border border-gray-200 bg-gray-50 p-4 text-sm leading-6 text-gray-700" tabIndex={0}>{TERMS}</div>
+          <p id="terms-label" className="nf-label">Terms & Conditions</p>
+          <div role="region" aria-labelledby="terms-label" className="h-48 overflow-y-auto whitespace-pre-line border border-gray-200 bg-gray-50 p-4 text-sm leading-6 text-gray-700" tabIndex={0}>{TERMS}</div>
           <label id="agree_terms" className="mt-4 flex items-start gap-3 text-sm">
             <input type="checkbox" name="agree_terms" className="mt-0.5 h-4 w-4 accent-nf-blue" onChange={(e) => e.target.checked && setErr("agree_terms")} />
             I have read and agree to the NextFab Membership Agreement.
@@ -329,7 +368,7 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
           {errors.agree_terms && <p className="nf-err">{errors.agree_terms}</p>}
 
           <div id="signature" className="mt-6">
-            <label className="nf-label nf-req">Signature</label>
+            <p className="nf-label nf-req">Signature</p>
             <SignaturePad onChange={setSignature} invalid={!!errors.signature} />
             {errors.signature && <p className="nf-err">{errors.signature}</p>}
           </div>
@@ -342,11 +381,11 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
           <p className="text-xs uppercase tracking-widest text-nf-ice">{SIGNUP_TYPES[type]} sign-up</p>
           <h3 className="mt-1 text-2xl font-medium">Summary</h3>
           <ul className="mt-5 space-y-2 text-sm">
-            {quote.lines.length === 0 && <li className="text-white/50">{type === "group" ? "Select your group" : type === "maker-series" ? "Select a course" : "Select a plan"} to see your total.</li>}
+            {quote.lines.length === 0 && <li className="text-white/50">{type === "group" ? "Select your group" : type === "maker-series" ? "Select a course" : plan === "discounted" ? "Choose your discounted plan" : "Select a plan"} to see your total.</li>}
             {quote.lines.map((l) => (
               <li key={l.label} className="flex justify-between gap-3"><span className="text-white/80">{l.label}</span><span>{money(l.amount)}</span></li>
             ))}
-            {type === "membership" && addons.access24 && plan && <li className="flex justify-between gap-3 text-white/50"><span>24-Hour Access (when eligible)</span><span>$49</span></li>}
+            {type === "membership" && addons.access24 && plan && <li className="flex justify-between gap-3 text-white/50"><span>24-Hour Access (billed once approved)</span><span>{plan === "six_month" ? `${money(ADDONS.access24.price * 6)} / 6 mo` : `${money(ADDONS.access24.price)} / mo`}</span></li>}
           </ul>
           <dl className="mt-5 space-y-2 border-t border-white/15 pt-4 text-sm">
             <div className="flex justify-between"><dt>Sub Total</dt><dd>{money(quote.subtotal)}</dd></div>
@@ -357,9 +396,14 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
             </div>
             {quote.interval && quote.interval !== "one-time" && quote.subtotal > 0 && (
               <p className="text-right text-xs text-white/60">
-                {coupon?.duration === "repeating" && quote.discount > 0
-                  ? `${money(quote.total)} / ${quote.interval} for the first ${coupon.duration_in_months} months, then ${money(quote.subtotal)}`
-                  : `Then ${money(coupon?.duration === "forever" ? quote.total : quote.subtotal)} / ${quote.interval}`}
+                {(() => {
+                  // Stripe discounts every invoice inside the coupon's months: on a 6-month plan
+                  // a 3-month coupon only covers the first payment.
+                  const per = quote.interval === "6 months" ? 6 : 1;
+                  const payments = coupon?.duration === "repeating" ? Math.ceil((coupon.duration_in_months ?? 1) / per) : 0;
+                  if (quote.discount > 0 && payments > 1) return `${money(quote.total)} / ${quote.interval} for the first ${payments} payments, then ${money(quote.subtotal)}`;
+                  return `Then ${money(coupon?.duration === "forever" && quote.discount > 0 ? quote.total : quote.subtotal)} / ${quote.interval}`;
+                })()}
               </p>
             )}
           </dl>
@@ -368,11 +412,13 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
             <div className="mt-5">
               <label htmlFor="coupon_code" className="text-xs uppercase tracking-widest text-white/60">Coupon</label>
               <div className="mt-1 flex">
-                <input id="coupon_code" name="coupon_code" value={couponInput} onChange={(e) => { setCouponInput(e.target.value); setCoupon(null); setCouponMsg(null); }} className="nf-input !rounded-none text-nf-ink" placeholder="Code" />
-                <button type="button" onClick={applyCoupon} className="bg-nf-tile px-4 text-sm font-medium hover:bg-nf-sky">Apply</button>
+                <input id="coupon_code" name="coupon_code" value={couponInput} autoCapitalize="characters" autoComplete="off" className="nf-input !rounded-none text-nf-ink" placeholder="Code"
+                  onChange={(e) => { setCouponInput(e.target.value); couponLive.current = e.target.value; setCoupon(null); setCouponMsg(null); }}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void applyCoupon(); } }} />
+                <button type="button" onClick={applyCoupon} disabled={checking} className="bg-nf-tile px-4 text-sm font-medium hover:bg-nf-sky disabled:opacity-60">{checking ? "…" : "Apply"}</button>
               </div>
               {(couponMsg || couponText || errors.coupon_code) && (
-                <p className={`mt-1 text-sm ${couponText && !couponLimited ? "text-nf-ice" : couponMsg?.ok ? "text-nf-ice" : "text-red-300"}`}>{couponMsg?.text ?? couponText ?? errors.coupon_code}</p>
+                <p aria-live="polite" className={`mt-1 text-sm ${couponText && !couponLimited ? "text-nf-ice" : couponMsg?.ok ? "text-nf-ice" : "text-red-300"}`}>{couponMsg?.text ?? couponText ?? errors.coupon_code}</p>
               )}
             </div>
           )}

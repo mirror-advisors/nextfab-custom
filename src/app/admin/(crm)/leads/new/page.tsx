@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { requireStaff } from "@/lib/auth";
 import { db, DuplicateError } from "@/lib/store";
 import { LEAD_SECTIONS } from "@/lib/schemas";
 import { logLeadStatus } from "@/lib/crm";
@@ -6,9 +7,11 @@ import RecordForm, { formValues } from "@/components/admin/RecordForm";
 import { PageHead } from "@/components/admin/ui";
 
 export default async function NewLead({ searchParams }: { searchParams: Promise<{ e?: string; m?: string }> }) {
+  await requireStaff("create_records");
   const { e, m } = await searchParams;
   async function create(fd: FormData) {
     "use server";
+    await requireStaff("create_records");
     const v = formValues(fd, LEAD_SECTIONS);
     if (!v.first_name) redirect("/admin/leads/new?e=First+Name+is+required");
     if (v.email) {

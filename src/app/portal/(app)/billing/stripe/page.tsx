@@ -20,10 +20,10 @@ export default async function StripeStandIn({ searchParams }: { searchParams: Pr
         <p className="text-sm text-[#5b6b73]">{me.email}</p>
         <h2 className="mt-1 text-xl font-semibold text-nf-navy">{mode === "setup" ? "Add a payment method" : "Update payment method"}</h2>
         <div className="mt-5 space-y-3">
-          <input readOnly className="nf-input" value="4242 4242 4242 4242" />
+          <input readOnly aria-label="Card number" className="nf-input" value="4242 4242 4242 4242" />
           <div className="grid grid-cols-2 gap-3">
-            <input readOnly className="nf-input" value="12 / 30" />
-            <input readOnly className="nf-input" value="123" />
+            <input readOnly aria-label="Expiry" className="nf-input" value="12 / 30" />
+            <input readOnly aria-label="Security code" className="nf-input" value="123" />
           </div>
           <Link href="/portal/billing?updated=1" className="nf-btn w-full py-3">Save card</Link>
         </div>

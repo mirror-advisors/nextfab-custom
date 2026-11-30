@@ -9,7 +9,50 @@ npm run dev -- -p 3005     # http://localhost:3005
 
 The app runs with **no setup**. Without Supabase or Stripe keys, it stores data in `.data/db.json` and `.data/uploads/`, and it shows a demo checkout page instead of Stripe. Seed groups, courses, coupons (`WELCOME25`, `MAKER10`) and leads are created on first run.
 
-Staff CRM: `/admin`. The password is `nextfab`, or whatever you set in `ADMIN_PASSWORD`.
+Staff console: `/admin`. Sign in with a demo staff account (`manager@`, `memberservices@`, `frontdesk@`, `it@` or `readonly@nextfab.test`) and the staff password (`nextfab`, or whatever you set in `ADMIN_PASSWORD`). Supabase: run `supabase/migrations/0003_staff_admin.sql`.
+
+## Staff console (phase 1)
+
+| Page | What staff do there |
+|---|---|
+| `/admin/inbox` | **Needs attention**: failed renewals, sign-ups that weren't paid after 30 minutes, sign-up errors, 24-hour requests and refund approvals. Staff can take an item, snooze it or close it. Items clear by themselves once the problem is fixed. |
+| `/admin/members/[id]` | **Member 360**: CRM record and Stripe billing side by side. Actions: card-update link (Stripe Customer Portal), new payment link, retry a failed invoice, partial or full refund, a manager's approve/reject for refund requests, and a timeline. |
+| `/admin/payments` | Failed invoices, recent payments and recent refunds from Stripe |
+| `/admin/coupons` | Create Stripe coupons and promotion codes (amount or %, first payment / N months / forever, expiry, use limit, specific products) with a live price preview; pause, resume or end them |
+| `/admin/staff` | Staff accounts, roles, refund limits, and the searchable audit log |
+
+- **Roles:** Front desk, Member Services, Manager, IT and Read-only (permissions in `src/lib/auth.ts`). Every page and server action checks the role on the server. The middleware checks the session cookie's signature on every `/admin` request.
+- **Refund limits:** a refund above a person's limit becomes a request that a manager approves or rejects.
+- **Money safety:** any money action needs a second click that shows the exact amount. Stripe calls carry idempotency keys. A TEST/LIVE badge stays on screen.
+- **Audit log:** every write a signed-in staff member makes is logged by the data layer, with before and after values. Stripe actions add their own entries.
+### Phase 2
+
+| Page | What staff do there |
+|---|---|
+| `/admin/requests` | Requests queue: cancellations, plan or add-on changes, leaving a group, and other requests. Each shows what approving would do (Stripe's prorated preview, the end date, and the storage / hold-tag check). Staff approve, reject, or ask the member a question. Approving changes Stripe and the member record. |
+| `/admin/members/[id]` | Adds **Log a request** for requests made in person or by phone, the member's request history, and hold tags and cancellation date on the CRM card |
+| `/admin/groups/[id]` | Roster with each member's Stripe status, seat count, group contact, invite link, and **Remove from group** (ends their zero-cost group subscription) |
+| `/admin/reports` | Members by plan, joins and cancellations, monthly recurring revenue, one-time revenue and refunds, the sign-up funnel, payment health, coupon use, leads by source and why members cancel. Every report exports to CSV. Revenue reports are for managers and read-only users only. |
+
+- **Portal → console API:** `POST /api/portal/requests` (and `GET ?email=`) with the `x-portal-key: $PORTAL_API_KEY` header. This is the contract the member portal uses; the request and response shapes are in `src/app/api/portal/requests/route.ts`.
+- **Approved cancellations** run to the end of the paid period (`cancel_at_period_end`). The webhook sets the member to Cancelled on `customer.subscription.deleted`.
+- **Changing between monthly and six-month billing** restarts the billing period, so Stripe charges the new period at once, minus credit for unused time. Other plan changes are prorated onto the next invoice.
+- **24-hour access:** approving can add the 24-hour access price to the member's subscription (monthly, or 6-monthly on the bundle).
+- **Maker Series:** each course shows who enrolled, what they paid and which coupon they used.
+- **Supabase:** run `supabase/migrations/0004_requests_storage.sql`, then seed the new 24-hour prices with `node --env-file=.env.local scripts/stripe-seed.mjs`.
+
+### Before going live (QA hardening)
+
+- **Migration:** run `supabase/migrations/0005_qa_hardening.sql`. It adds per-staff passwords, makes the audit log append-only, and allows only one open cancellation per member.
+- **Signing secret:** set `ADMIN_SECRET` to a random string of 32+ characters. In production the app refuses to start staff sessions without it.
+- **Staff passwords:** a manager sets each person's password on Staff & audit log. Demo accounts (seeded only by `supabase/seed.sql`) accept the shared `ADMIN_PASSWORD` on a developer's machine only, never in production.
+- **Group sign-ups:** these (including subtenants) become **Pending Approval** after paying or saving a card. Staff confirm them from Needs attention → Group approval. Anyone can pick a group on the public form, so this check matters.
+- **Existing members:** a sign-up with an existing member's email doesn't change their record until payment goes through. Someone who already has an active membership is sent to Member Services instead of getting a second subscription.
+- **Coupons:** only promotion codes are accepted, not raw coupon IDs. The app checks their expiry, use limit and customer restriction itself. A coupon can't make a Maker Series course free online.
+- **Rate limits:** coupon checks, sign-ups, tours, the contact form and staff sign-in are rate limited per server instance. Use a shared store when running many instances.
+- **Upload size:** uploads are limited to 4 MB per file (Vercel's request limit is 4.5 MB). Phone photos are shrunk in the browser before upload.
+
+- **Prototype sign-in:** staff email plus a shared password. Production replaces that one check with Google sign-in; sessions, roles and audit stay the same.
 
 ## Pages
 

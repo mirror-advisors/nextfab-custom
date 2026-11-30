@@ -1,9 +1,13 @@
 import Link from "next/link";
+import { can, requireStaff } from "@/lib/auth";
+import { openCount } from "@/lib/inbox";
 import { db } from "@/lib/store";
 import { money } from "@/lib/pricing";
 import { Badge, Card, PageHead, Table, fmtDateTime, statusTone } from "@/components/admin/ui";
 
 export default async function Dashboard() {
+  const me = await requireStaff();
+  const attention = can(me, "inbox") ? await openCount() : 0;
   const [signups, leads, members, access24] = await Promise.all([db.list("signups"), db.list("leads"), db.list("members"), db.list("access24_requests")]);
   const access24Open = access24.filter((r) => r.status === "Requested").length;
   const errors = signups.filter((s) => s.integration_status === "Error");
@@ -21,7 +25,12 @@ export default async function Dashboard() {
 
   return (
     <>
-      <PageHead title="Dashboard" sub="Sign-ups, leads and members in one place — no more Creator ↔ CRM sync." />
+      <PageHead title="Dashboard" sub={`Signed in as ${me.name}.`} />
+      {attention > 0 && (
+        <Link href="/admin/inbox" className="mb-6 block rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">
+          <b>{attention} item{attention > 1 ? "s" : ""} need{attention > 1 ? "" : "s"} attention</b>: failed payments, unpaid sign-ups and requests. Open the inbox →
+        </Link>
+      )}
       {errors.length > 0 && (
         <Link href="/admin/signups?filter=error" className="mb-6 block rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">
           <b>{errors.length} sign-up{errors.length > 1 ? "s" : ""} failed integration.</b> Review and retry →
@@ -40,7 +49,7 @@ export default async function Dashboard() {
           </Link>
         ))}
       </div>
-      <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
+      <div className="grid gap-6 lg:grid-cols-[2fr_1fr] [&>*]:min-w-0">
         <div>
           <h2 className="mb-3 font-semibold">Recent sign-ups</h2>
           <Table head={["Name", "Type", "Total", "Status", "Integration", "When"]} empty={!signups.length}>
