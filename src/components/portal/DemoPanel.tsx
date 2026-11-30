@@ -13,11 +13,23 @@ type Props = {
   screens: { href: string; label: string; hint?: string }[];
   toggles: { key: string; label: string; on: boolean }[];
   pending: { label: string; status: string } | null;
+  stripeMode: "test" | "live" | "mock";
 };
+
+// Nhat's public sign-up flow. Unlike the portal demo, it is real: it saves a sign-up and
+// member and (with Stripe keys) creates a Stripe customer and Checkout session.
+const SIGNUP_LINKS = [
+  { href: "/join", label: "Plans page", hint: "where new members start" },
+  { href: "/join/membership-sign-up?type=membership&plan=month_to_month", label: "Member sign-up", hint: "Month-to-Month, add-ons, coupon" },
+  { href: "/join/membership-sign-up?type=group", label: "Group member sign-up", hint: "joins a group, pending approval" },
+  { href: "/join/membership-sign-up?type=maker-series", label: "Maker Series", hint: "one-time course payment" },
+  { href: "/join/junior", label: "Junior membership" },
+  { href: "/join/24-hour-access", label: "24-hour access request" },
+];
 
 const KEY = "nf-demo-panel-open";
 
-export default function DemoPanel({ current, personas, screens, toggles, pending }: Props) {
+export default function DemoPanel({ current, personas, screens, toggles, pending, stripeMode }: Props) {
   const path = usePathname();
   const [open, setOpen] = useState(true);
   useEffect(() => {
@@ -123,6 +135,22 @@ export default function DemoPanel({ current, personas, screens, toggles, pending
         ) : (
           <p className="text-[12.5px] text-[#6b5a1e]">Send a request (cancel, plan change, leave group) and reply to it here as staff.</p>
         )}
+      </section>
+
+      <section className="mb-4">
+        <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#8a7320]">Sign-up flow</p>
+        <p className={`mb-2 rounded-md px-2.5 py-2 text-[12px] ${stripeMode === "live" ? "bg-red-100 text-red-900" : "bg-[#f6e7b8] text-[#5a4710]"}`}>
+          {stripeMode === "live"
+            ? <><b>Live payments.</b> This is the real sign-up: cards are charged.</>
+            : <><b>Real flow, not demo data.</b> It saves a sign-up and member{stripeMode === "test" ? <> and a Stripe test customer. Card <span className="whitespace-nowrap font-mono">4242 4242 4242 4242</span>, any future date and CVC</> : " (local checkout, no Stripe)"}. Staff will see these in the console.</>}
+        </p>
+        <div className="grid gap-1">
+          {SIGNUP_LINKS.map((l) => (
+            <a key={l.href} href={l.href} target="_blank" rel="noreferrer" className="rounded px-2 py-1 text-[13px] hover:bg-[#f6e7b8]">
+              {l.label} <span aria-hidden>↗</span>{l.hint && <span className="block text-[11px] text-[#8a7320]">{l.hint}</span>}
+            </a>
+          ))}
+        </div>
       </section>
 
       <form action={demoResetAction}>
