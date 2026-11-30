@@ -16,7 +16,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 async function guard(perm: Parameters<typeof requireStaff>[0]) {
   const staff = await requireStaff(perm);
   if (!aiEnabled()) throw new AiError("AI is switched off.");
-  if (!rateLimit(`ai:${staff.id}`, 30, 60_000)) throw new AiError("That's a lot of AI requests in a minute. Wait a moment and try again.");
+  if (!rateLimit(`ai:${staff.id}`, 20, 60_000) || !rateLimit(`ai-hour:${staff.id}`, 200, 3_600_000)) throw new AiError("That's a lot of AI requests. Wait a minute and try again.");
   return staff;
 }
 const fail = (err: unknown): { ok: false; error: string } => {
@@ -56,6 +56,9 @@ export async function aiWeekly(fresh = false): Promise<AiResult<WeeklySummary>> 
 /** Logged when staff copy or use an AI draft, so the audit log shows AI was involved. */
 export async function aiLogUse(what: "member_message" | "weekly_summary", targetId: string, memberId?: string) {
   const staff = await requireStaff();
+  if (!rateLimit(`ai-log:${staff.id}`, 30, 60_000)) return;
+  // Server actions can be called with anything; only log the two known events.
+  if ((what !== "member_message" && what !== "weekly_summary") || typeof targetId !== "string") return;
   const label = what === "member_message" ? "Copied the AI-drafted message to the member" : "Copied the AI weekly summary";
   await audit(staff, { action: `ai.${what}.copied`, summary: label, target_type: what === "member_message" ? "member" : "report", target_id: targetId.slice(0, 64), member_id: memberId && UUID.test(memberId) ? memberId : null });
 }

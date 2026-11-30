@@ -23,7 +23,8 @@ export type Table =
   | "audit_log"
   | "inbox_state"
   | "member_requests"
-  | "ai_notes";
+  | "ai_notes"
+  | "ai_calls";
 
 type ListOpts = { eq?: Record<string, unknown>; order?: string; ascending?: boolean; limit?: number };
 
@@ -79,7 +80,7 @@ const UNIQUE: Partial<Record<Table, string[]>> = { members: ["email"], leads: ["
 // Any insert/update/delete made while a staff member is signed in (admin pages and
 // their server actions) is written to audit_log with the changed fields. Public
 // flows (sign-up form, portal) have no staff session and are not logged here.
-const NOT_AUDITED: Table[] = ["audit_log", "inbox_state", "staff", "ai_notes"];
+const NOT_AUDITED: Table[] = ["audit_log", "inbox_state", "staff", "ai_notes", "ai_calls"];
 async function autoAudit(op: "create" | "update" | "delete", table: Table, row: Row | null, before: Row | null, patch?: Record<string, unknown>) {
   if (NOT_AUDITED.includes(table)) return;
   try {
@@ -131,6 +132,16 @@ export const db = {
       return asc ? x.localeCompare(y) : y.localeCompare(x);
     });
     return opts.limit ? rows.slice(0, opts.limit) : rows;
+  },
+
+  /** Rows created at or after `since` (ISO time). */
+  async countSince(table: Table, since: string): Promise<number> {
+    if (usingSupabase) {
+      const { count, error } = await supabase().from(table).select("id", { count: "exact", head: true }).gte("created_at", since);
+      if (error) throw new Error(error.message);
+      return count ?? 0;
+    }
+    return ((await load())[table] ?? []).filter((r) => String(r.created_at) >= since).length;
   },
 
   async get(table: Table, id: string): Promise<Row | null> {

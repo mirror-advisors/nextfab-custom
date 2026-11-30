@@ -45,6 +45,7 @@ export default function RequestDraft({ requestId, planLabels }: { requestId: str
             <button type="button" onClick={() => use(draft.value.ask_note)} className="rounded border border-gray-300 bg-white px-2.5 py-1 text-xs">Use question</button>
             <button type="button" onClick={() => use(draft.value.reject_note)} className="rounded border border-gray-300 bg-white px-2.5 py-1 text-xs">Use rejection</button>
           </span>
+          {draft.value.warning && <span className="mt-2 block rounded bg-amber-50 p-2 text-xs text-amber-900 ring-1 ring-amber-200">⚠ For staff: {draft.value.warning}</span>}
           {draft.value.offer.plan !== "none" && draft.value.offer.pitch && (
             <span className="mt-2 block rounded bg-white p-2 text-xs ring-1 ring-violet-200">
               <b>Before they go, offer:</b> {planLabels[draft.value.offer.plan] ?? draft.value.offer.plan}. {draft.value.offer.pitch}

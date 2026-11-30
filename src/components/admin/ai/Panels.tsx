@@ -12,7 +12,7 @@ const Waiting = ({ what }: { what: string }) => (
   <div className="animate-pulse rounded-lg border border-violet-100 bg-violet-50/40 p-4 text-sm text-violet-700">✦ AI is {what}…</div>
 );
 const Failed = ({ err }: { err: unknown }) => (
-  <p className="rounded border border-gray-200 bg-gray-50 p-3 text-xs text-gray-500">✦ AI couldn&apos;t help here: {err instanceof AiError ? err.message : "something went wrong"}. Everything else on the page works as usual.</p>
+  <p className="rounded border border-gray-200 bg-gray-50 p-3 text-xs text-gray-500">✦ AI couldn&apos;t help here: {err instanceof AiError ? err.message.replace(/\.$/, "") : "something went wrong"}. Everything else on the page works as usual.</p>
 );
 const yn = (v: string) => (v === "yes" ? "✓" : v === "no" ? "✗" : "?");
 const tone = (v: string) => (v === "yes" ? "text-emerald-700" : v === "no" ? "text-red-700" : "text-amber-700");

@@ -55,6 +55,13 @@ Turned on with `GEMINI_API_KEY` and `AI_ENABLED=true`; with either missing, no A
 | Requests | **Draft a note:** approval, question and rejection notes to pick from, plus a plan to offer when a cancellation is about cost or low use. The audit log records when a note started as an AI draft. |
 | Reports | **This week, in plain words:** the code counts the last 7 days against the 7 before; the AI only writes it up. Money figures only for roles that can see revenue. |
 
+**Limits and safety (tested before merge):**
+- **Cost:** at most `AI_DAILY_LIMIT` real AI requests per day for everyone (default 300; counted in `ai_calls`), 20 a minute and 200 an hour per staff member. Saved answers are free and still show after the limit. The dashboard brief refreshes at most every 15 minutes, so spam sign-ups can't make every page load call the AI.
+- **Input:** free text is clipped before it's sent (member notes 600 characters, staff notes 2,000), PDFs over 20 pages and files over 8 MB are refused before anything is sent, and answers are capped in length. A file that can never be read is remembered, so reloading doesn't retry it.
+- **Prompt injection:** member text and documents are treated as data. Instructions hidden in them are ignored and flagged to staff only ("For staff:" warning, or a concern on a document check). Links are stripped from anything written to a member.
+- **Bad answers:** every AI answer is checked and repaired into the expected shape before the page uses it.
+- **Secrets:** the Gemini key and prompts stay on the server; the browser never sees them.
+
 Code: `src/lib/ai.ts` (Gemini calls, model fallback when one is busy, saved results), `src/lib/ai-features.ts` (the prompts and what each one is allowed to see), `src/lib/weekly.ts`, `src/components/admin/ai/`. Addresses, phone numbers and dates of birth are never sent.
 
 ### Before going live (QA hardening)

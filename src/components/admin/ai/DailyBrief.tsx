@@ -3,7 +3,7 @@
 // 24-hour members whose insurance is about to run out.
 import Link from "next/link";
 import { Suspense } from "react";
-import { aiEnabled, AiError } from "@/lib/ai";
+import { aiEnabled, AiError, clip } from "@/lib/ai";
 import { dailyBrief, type BriefSource } from "@/lib/ai-features";
 import { inboxItems, KIND_LABEL, type InboxKind } from "@/lib/inbox";
 import { db } from "@/lib/store";
@@ -27,12 +27,12 @@ async function Brief({ name }: { name: string }) {
     const soon = Date.now() + 30 * 86_400_000;
     const sources: (BriefSource & { facts: Record<string, unknown> })[] = [
       ...items.filter((i) => i.status === "open").slice(0, 60).map((i) => ({
-        key: i.key, label: i.memberName, href: i.href, kind: i.kind,
-        facts: { type: KIND_LABEL[i.kind as InboxKind], member: i.memberName, what: i.title, detail: i.detail, amount: i.amount != null ? money(i.amount) : null, amount_usd: i.amount, waiting_days: days(i.since), owner: i.owner },
+        key: i.key, label: clip(i.memberName, 40) ?? "Member", href: i.href, kind: i.kind,
+        facts: { type: KIND_LABEL[i.kind as InboxKind], member: clip(i.memberName, 60), what: i.title, detail: clip(i.detail, 200), amount: i.amount != null ? money(i.amount) : null, amount_usd: i.amount, waiting_days: days(i.since), owner: i.owner },
       })),
       ...members.filter((m) => m.coi_end_date && new Date(`${m.coi_end_date}T12:00:00Z`).getTime() < soon).map((m) => ({
-        key: `insurance:${m.id}`, label: `${m.first_name} ${m.last_name ?? ""}`.trim(), href: `/admin/members/${m.id}`, kind: "insurance",
-        facts: { type: "24-hour member's insurance ending", member: `${m.first_name} ${m.last_name ?? ""}`.trim(), insurance_ends: String(m.coi_end_date) },
+        key: `insurance:${m.id}`, label: clip(`${m.first_name} ${m.last_name ?? ""}`, 40) ?? "Member", href: `/admin/members/${m.id}`, kind: "insurance",
+        facts: { type: "24-hour member's insurance ending", member: clip(`${m.first_name} ${m.last_name ?? ""}`, 60), insurance_ends: String(m.coi_end_date) },
       })),
     ];
     if (!sources.length) return <Shell name={name} line="Nothing is waiting on staff right now." />;

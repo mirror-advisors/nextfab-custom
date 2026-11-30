@@ -9,10 +9,15 @@ const inRange = (v: unknown, from: number, to: number) => {
   const t = new Date(String(v).length === 10 ? `${v}T12:00:00Z` : String(v)).getTime();
   return t >= from && t < to;
 };
+// Top 8 values, each clipped: lead sources and reasons are free text from public forms,
+// so a spammer could otherwise make this list (and the AI prompt) huge.
 const countBy = (rows: unknown[]) => {
   const m: Record<string, number> = {};
-  for (const r of rows) { const k = String(r ?? "Not given"); m[k] = (m[k] ?? 0) + 1; }
-  return m;
+  for (const r of rows) { const k = String(r ?? "Not given").replace(/\s+/g, " ").trim().slice(0, 60) || "Not given"; m[k] = (m[k] ?? 0) + 1; }
+  const sorted = Object.entries(m).sort((a, b) => b[1] - a[1]);
+  const top = Object.fromEntries(sorted.slice(0, 8));
+  const rest = sorted.slice(8).reduce((t, [, n]) => t + n, 0);
+  return rest ? { ...top, "All others": rest } : top;
 };
 const pair = (a: number, b: number) => ({ this_week: a, last_week: b });
 
