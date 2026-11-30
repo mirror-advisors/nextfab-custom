@@ -1,12 +1,14 @@
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import { db } from "@/lib/store";
+import { confirmCheckout } from "@/lib/integration";
 
 export const dynamic = "force-dynamic";
 
-export default async function ThankYou({ searchParams }: { searchParams: Promise<{ t?: string }> }) {
-  const { t } = await searchParams;
-  const s = t ? await db.findOne("signups", { resume_token: t }) : null;
+export default async function ThankYou({ searchParams }: { searchParams: Promise<{ t?: string; session_id?: string }> }) {
+  const { t, session_id } = await searchParams;
+  const found = t ? await db.findOne("signups", { resume_token: t }) : null;
+  const s = found ? (await confirmCheckout(found.id, session_id).catch(() => found)) ?? found : null;
   const name = s ? String(s.preferred_name || s.first_name) : "";
   return (
     <>

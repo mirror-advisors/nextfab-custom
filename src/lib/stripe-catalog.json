@@ -1,0 +1,24 @@
+{
+  "_note": "Products and prices in Stripe, found by lookup_key 'nf_<key>'. Seed test mode with: node --env-file=.env.local scripts/stripe-seed.mjs. For NextFab's real account, set the same lookup keys on their existing Price IDs.",
+  "prices": {
+    "plan_month_to_month": { "name": "Membership: Month-to-Month", "amount": 14900, "interval": "month" },
+    "plan_annual": { "name": "Membership: Annual Contract", "amount": 13400, "interval": "month" },
+    "plan_six_month": { "name": "Membership: Six-Month Bundle", "amount": 134500, "interval": "month", "interval_count": 6 },
+    "discounted_month_to_month": { "name": "Membership: Discounted Month-to-Month", "amount": 12900, "interval": "month" },
+    "discounted_annual": { "name": "Membership: Discounted Annual Contract", "amount": 11600, "interval": "month" },
+    "addon_credits": { "name": "Add-on: Credit Bundle", "amount": 10000, "interval": "month" },
+    "addon_adobe": { "name": "Add-on: Adobe Software", "amount": 2900, "interval": "month" },
+    "addon_shipping": { "name": "Add-on: Shipping & Purchasing", "amount": 2900, "interval": "month" },
+    "addon_adobe_6mo": { "name": "Add-on: Adobe Software (6 months)", "amount": 17400, "interval": "month", "interval_count": 6 },
+    "addon_shipping_6mo": { "name": "Add-on: Shipping & Purchasing (6 months)", "amount": 17400, "interval": "month", "interval_count": 6 },
+    "group_membership": { "name": "Group membership (billed to group)", "amount": 0, "interval": "month" },
+    "maker_beginner": { "name": "Maker Series course (Beginner)", "amount": 79900 },
+    "maker_other": { "name": "Maker Series course", "amount": 99900 }
+  },
+  "coupons": [
+    { "id": "WELCOME25", "name": "Welcome: $25 off", "amount_off": 2500, "duration": "once" },
+    { "id": "MAKER10", "name": "Maker: 10% off", "percent_off": 10, "duration": "forever" },
+    { "id": "FRIENDS20", "name": "Friends & family: 20% off for 3 months", "percent_off": 20, "duration": "repeating", "duration_in_months": 3 },
+    { "id": "TEST100", "name": "Testing: 100% off first payment", "percent_off": 100, "duration": "once" }
+  ]
+}
