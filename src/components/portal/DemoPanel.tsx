@@ -14,6 +14,7 @@ type Props = {
   toggles: { key: string; label: string; on: boolean }[];
   pending: { label: string; status: string } | null;
   stripeMode: "test" | "live" | "mock";
+  demoDomain: string;
 };
 
 // Nhat's public sign-up flow. Unlike the portal demo, it is real: it saves a sign-up and
@@ -29,7 +30,7 @@ const SIGNUP_LINKS = [
 
 const KEY = "nf-demo-panel-open";
 
-export default function DemoPanel({ current, personas, screens, toggles, pending, stripeMode }: Props) {
+export default function DemoPanel({ current, personas, screens, toggles, pending, stripeMode, demoDomain }: Props) {
   const path = usePathname();
   const [open, setOpen] = useState(true);
   useEffect(() => {
@@ -142,7 +143,7 @@ export default function DemoPanel({ current, personas, screens, toggles, pending
         <p className={`mb-2 rounded-md px-2.5 py-2 text-[12px] ${stripeMode === "live" ? "bg-red-100 text-red-900" : "bg-[#f6e7b8] text-[#5a4710]"}`}>
           {stripeMode === "live"
             ? <><b>Live payments.</b> This is the real sign-up: cards are charged.</>
-            : <><b>Real flow, not demo data.</b> It saves a sign-up and member{stripeMode === "test" ? <> and a Stripe test customer. Card <span className="whitespace-nowrap font-mono">4242 4242 4242 4242</span>, any future date and CVC</> : " (local checkout, no Stripe)"}. Staff will see these in the console.</>}
+            : <><b>Sign up with an @{demoDomain} email</b> (e.g. jo.demo@{demoDomain}): only those can sign in here, and they&apos;re easy to filter out later. <b>Real flow, not demo data.</b> It saves a sign-up and member{stripeMode === "test" ? <> and a Stripe test customer. Card <span className="whitespace-nowrap font-mono">4242 4242 4242 4242</span>, any future date and CVC</> : " (local checkout, no Stripe)"}. Staff will see these in the console.</>}
         </p>
         <div className="grid gap-1">
           {SIGNUP_LINKS.map((l) => (
@@ -151,7 +152,7 @@ export default function DemoPanel({ current, personas, screens, toggles, pending
             </a>
           ))}
         </div>
-        <p className="mt-2 text-[12px] text-[#6b5a1e]">Then sign out and sign in with the new member&apos;s email: in demo mode the code shows on the sign-in page.</p>
+        <p className="mt-2 text-[12px] text-[#6b5a1e]">Then sign out and sign in with that @{demoDomain} email: the code shows on the sign-in page.</p>
       </section>
 
       <form action={demoResetAction}>

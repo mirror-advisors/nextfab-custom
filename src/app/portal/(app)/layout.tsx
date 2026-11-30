@@ -8,6 +8,7 @@ import { readDemoState } from "@/lib/portal-demo";
 import { REQUEST_LABEL } from "@/lib/requests";
 import DemoPanel from "@/components/portal/DemoPanel";
 import { stripeMode } from "@/lib/integration";
+import { demoDomain } from "@/lib/portal-auth";
 import { signOutAction } from "../actions";
 
 export const metadata: Metadata = { title: "Member Portal | NextFab" };
@@ -88,6 +89,7 @@ async function Demo({ me }: { me: PortalMember }) {
       toggles={toggles}
       pending={live ? { label: REQUEST_LABEL[live.type], status: STATUS_WORDS[live.status] ?? live.status } : null}
       stripeMode={stripeMode}
+      demoDomain={demoDomain()}
     />
   );
 }

@@ -31,15 +31,42 @@ export function demoDefaults(id: PersonaId): DemoState {
   };
 }
 
+const TYPES = new Set<RequestType>(["cancel", "plan_change", "group_remove", "other"]);
+const STATUSES = new Set<MemberRequest["status"]>(["open", "waiting_member", "approved", "rejected"]);
+const str = (v: unknown, max = 200) => (typeof v === "string" ? v.slice(0, max) : null);
+const isoDate = (v: unknown) => (typeof v === "string" && !Number.isNaN(Date.parse(v)) ? v : null);
+
+/** One request from the cookie, or null if anything about it is off (old format, edited by hand). */
+function cleanRequest(v: unknown): MemberRequest | null {
+  if (!v || typeof v !== "object") return null;
+  const r = v as Record<string, unknown>;
+  if (!TYPES.has(r.type as RequestType) || !STATUSES.has(r.status as MemberRequest["status"])) return null;
+  const created = isoDate(r.created_at);
+  if (!created || typeof r.id !== "string") return null;
+  const d = r.details && typeof r.details === "object" ? (r.details as Record<string, unknown>) : null;
+  return {
+    id: r.id.slice(0, 40), type: r.type as RequestType, status: r.status as MemberRequest["status"],
+    reason: str(r.reason, 100), note: str(r.note), reply: str(r.reply),
+    details: d ? { plan: str(d.plan, 40) ?? undefined, addons: Array.isArray(d.addons) ? d.addons.filter((a): a is string => typeof a === "string").slice(0, 6) : [] } : null,
+    effective_date: isoDate(r.effective_date), created_at: created, decided_at: isoDate(r.decided_at),
+  };
+}
+
 export async function readDemoState(id: PersonaId): Promise<DemoState> {
+  const base = demoDefaults(id);
   const raw = (await cookies()).get(STATE_COOKIE)?.value;
-  if (raw) {
-    try {
-      const s = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"));
-      if (s && s.persona === id) return { ...demoDefaults(id), ...s.state, requests: Array.isArray(s.state?.requests) ? s.state.requests.slice(0, 6) : [] };
-    } catch { /* fall through to defaults */ }
+  if (!raw) return base;
+  try {
+    const s = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"));
+    if (!s || s.persona !== id || typeof s.state !== "object" || !s.state) return base;
+    const bool = (k: keyof Omit<DemoState, "requests">) => (typeof s.state[k] === "boolean" ? s.state[k] : base[k]);
+    return {
+      failed: bool("failed"), noCard: bool("noCard"), holdTags: bool("holdTags"), ends: bool("ends"),
+      requests: Array.isArray(s.state.requests) ? s.state.requests.slice(0, 6).map(cleanRequest).filter((r: MemberRequest | null): r is MemberRequest => r !== null) : [],
+    };
+  } catch {
+    return base;
   }
-  return demoDefaults(id);
 }
 
 export async function writeDemoState(id: PersonaId, state: DemoState) {

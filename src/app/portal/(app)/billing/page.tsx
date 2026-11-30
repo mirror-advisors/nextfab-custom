@@ -22,7 +22,7 @@ export default async function Billing({ searchParams }: { searchParams: Promise<
 
       {!b ? (
         <Panel>
-          <p className="text-sm text-[#33424a]">We couldn&apos;t find billing for your account. If you just signed up, it can take a minute. Otherwise contact Member Services.</p>
+          <p className="text-sm text-[#33424a]">{!me.demo && !me.stripeCustomerId ? "No billing is set up on your account yet. If you just signed up, finish the payment step or contact Member Services." : "We couldn't load your billing just now. Please try again in a minute, or contact Member Services."}</p>
         </Panel>
       ) : (
         <>
