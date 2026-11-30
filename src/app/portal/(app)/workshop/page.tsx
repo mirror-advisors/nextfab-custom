@@ -1,10 +1,11 @@
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { currentPersona, niceDate } from "@/lib/portal-mock";
+import { niceDate } from "@/lib/portal-mock";
+import { requireMember } from "@/lib/portal-member";
 import { GhostLink, Panel, Pill, toneFor } from "@/components/portal/ui";
 
 export default async function Workshop() {
-  const me = await currentPersona();
+  const me = await requireMember();
   if (!me.workshop) redirect("/portal");
   const w = me.workshop;
   const tickets = me.tickets.filter((t) => t.category === "Workshop / lease");

@@ -24,7 +24,8 @@ export type Table =
   | "inbox_state"
   | "member_requests"
   | "ai_notes"
-  | "ai_calls";
+  | "ai_calls"
+  | "portal_login_codes";
 
 type ListOpts = { eq?: Record<string, unknown>; order?: string; ascending?: boolean; limit?: number };
 
@@ -43,7 +44,7 @@ export class DuplicateError extends Error {}
 // ---------- local JSON fallback ----------
 const DATA_DIR = path.join(process.cwd(), ".data");
 const DB_FILE = path.join(DATA_DIR, "db.json");
-type LocalDb = Partial<Record<Table, Row[]>>;
+export type LocalDb = Partial<Record<Table, Row[]>>;
 let cache: LocalDb | null = null;
 let queue: Promise<unknown> = Promise.resolve();
 
@@ -80,7 +81,7 @@ const UNIQUE: Partial<Record<Table, string[]>> = { members: ["email"], leads: ["
 // Any insert/update/delete made while a staff member is signed in (admin pages and
 // their server actions) is written to audit_log with the changed fields. Public
 // flows (sign-up form, portal) have no staff session and are not logged here.
-const NOT_AUDITED: Table[] = ["audit_log", "inbox_state", "staff", "ai_notes", "ai_calls"];
+const NOT_AUDITED: Table[] = ["audit_log", "inbox_state", "staff", "ai_notes", "ai_calls", "portal_login_codes"];
 async function autoAudit(op: "create" | "update" | "delete", table: Table, row: Row | null, before: Row | null, patch?: Record<string, unknown>) {
   if (NOT_AUDITED.includes(table)) return;
   try {
@@ -236,6 +237,23 @@ export const db = {
     });
   },
 };
+
+/**
+ * A step that must be atomic: a Postgres function on Supabase (see supabase/migrations),
+ * or `local` run against the JSON store under the same lock as every other write.
+ */
+export async function atomic<T>(fn: string, args: Record<string, unknown>, local: (d: LocalDb) => T): Promise<T> {
+  if (usingSupabase) {
+    const { data, error } = await supabase().rpc(fn, args);
+    if (error) throw new Error(error.message);
+    return data as T;
+  }
+  return locked(async () => {
+    const out = local(await load());
+    await persist();
+    return out;
+  });
+}
 
 // ---------- file storage ----------
 const BUCKET = "member-files";

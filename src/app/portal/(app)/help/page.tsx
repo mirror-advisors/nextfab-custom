@@ -1,9 +1,10 @@
 import Link from "next/link";
-import { currentPersona, niceDate } from "@/lib/portal-mock";
-import { Alert, Panel, Pill, toneFor } from "@/components/portal/ui";
+import { niceDate } from "@/lib/portal-mock";
+import { requireMember } from "@/lib/portal-member";
+import { Alert, Panel, Pill, ProtoNote, toneFor } from "@/components/portal/ui";
 
 export default async function HelpDesk({ searchParams }: { searchParams: Promise<{ created?: string; subject?: string }> }) {
-  const me = await currentPersona();
+  const me = await requireMember();
   const { created, subject } = await searchParams;
   return (
     <div className="space-y-5">
@@ -16,7 +17,11 @@ export default async function HelpDesk({ searchParams }: { searchParams: Promise
           &ldquo;{subject}&rdquo; is with the front desk. You&apos;ll get replies here and by email. (Prototype: not sent to Zoho Desk.)
         </Alert>
       )}
+      {!me.demo && (
+        <ProtoNote>help-desk tickets will come from Zoho Desk, which isn&apos;t connected yet. New requests aren&apos;t sent anywhere.</ProtoNote>
+      )}
       <Panel>
+        {!me.tickets.length && <p className="text-sm text-[#5b6b73]">No help requests yet.</p>}
         <ul className="divide-y divide-[#eef2f4]">
           {me.tickets.map((t) => (
             <li key={t.id}>

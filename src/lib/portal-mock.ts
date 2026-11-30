@@ -1,4 +1,5 @@
-// Member portal PROTOTYPE data. Nothing here talks to Zoho or Stripe.
+// Member portal DEMO data (PORTAL_DEMO=1). Nothing here talks to Zoho or Stripe.
+// Real members come from src/lib/portal-member.ts in the same shape.
 // Each persona shows a different branch of the flows in the plan doc:
 //   maria  – individual member, failed payment, holds a storage tag (cancel is blocked)
 //   devon  – group contact, billed to the group, sees the group roster
@@ -7,7 +8,7 @@ import { cookies } from "next/headers";
 
 export type PersonaId = "maria" | "devon" | "sam";
 
-export type Invoice = { id: string; date: string; amount: number; status: "Paid" | "Failed" | "Open"; description: string };
+export type Invoice = { id: string; date: string; amount: number; status: string; description: string; pdf?: string | null; hostedUrl?: string | null };
 export type TicketMsg = { from: "member" | "staff"; name: string; at: string; body: string };
 export type Ticket = { id: string; subject: string; category: string; status: "Open" | "On hold" | "Closed"; updated: string; thread: TicketMsg[] };
 
@@ -27,20 +28,27 @@ export type Persona = {
   kind: "individual" | "group" | "subtenant";
   groupName?: string;
   isGroupContact?: boolean;
-  billing?: {
-    plan: { label: string; amount: number; per: string };
-    addons: { label: string; amount: number }[];
-    coupon?: { code: string; text: string; ends: string };
-    nextCharge: { date: string; amount: number };
-    card?: { brand: string; last4: string; exp: string };
-    alert?: "failed" | "no-card";
-    invoices: Invoice[];
-  };
+  billing?: Billing;
   storage: { label: string; held: boolean }[];
+
   access24: { status: "Not eligible yet" | "Eligible" | "Applied" | "Approved"; eligibleFrom: string; note: string };
   tickets: Ticket[];
   roster?: { name: string; status: string; joined: string }[];
   workshop?: { name: string; lease: string; notices: string[] };
+  /** Mock persona (PORTAL_DEMO) rather than a signed-in member. */
+  demo?: boolean;
+};
+
+export type Billing = {
+  plan: { label: string; amount: number; per: string };
+  addons: { label: string; amount: number; per?: string }[];
+  coupon?: { code: string; text: string; ends: string };
+  nextCharge: { date: string; amount: number } | null;
+  card?: { brand: string; last4: string; exp: string };
+  alert?: "failed" | "no-card";
+  /** Set when the subscription is due to end (cancellation approved). */
+  endsOn?: string | null;
+  invoices: Invoice[];
 };
 
 export const PERSONAS: Record<PersonaId, Persona> = {
@@ -176,11 +184,15 @@ export const PERSONAS: Record<PersonaId, Persona> = {
 
 export const TICKET_CATEGORIES = ["Billing", "Door / access", "Equipment", "Storage", "Workshop / lease", "Something else"] as const;
 
+/** Click-through demo with the mock personas. Off unless PORTAL_DEMO=1. */
+export const demoEnabled = () => process.env.PORTAL_DEMO === "1";
+
 export async function currentPersona(): Promise<Persona> {
   const id = (await cookies()).get("nf_portal_demo")?.value as PersonaId | undefined;
-  return PERSONAS[id && id in PERSONAS ? id : "maria"];
+  return { ...PERSONAS[id && id in PERSONAS ? id : "maria"], demo: true };
 }
 
 export const usd = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD", minimumFractionDigits: n % 1 ? 2 : 0 });
 export const niceDate = (d: string) =>
+  !d ? "" :
   new Date(`${d.slice(0, 10)}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
