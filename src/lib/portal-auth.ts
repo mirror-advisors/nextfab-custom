@@ -18,6 +18,8 @@ import { atomic, db, normEmail, type Row } from "./store";
 import { sessionSecret } from "./auth";
 import { rateLimit } from "./rate-limit";
 import { mailConfigured, sendEmail } from "./mailer";
+import { demoEnabled } from "./portal-mock";
+import { stripeMode } from "./integration";
 
 export const MEMBER_COOKIE = "nf_member";
 const SESSION_MS = 14 * 24 * 60 * 60 * 1000;
@@ -32,7 +34,15 @@ const sameString = (a: string, b: string) => {
 const codeHash = (email: string, code: string) => hmac(`portal-code:${email}:${code}`);
 
 /** False in production until an email provider is connected: sign-in can't work without one. */
-export const signInAvailable = () => mailConfigured();
+export const signInAvailable = () => mailConfigured() || codesOnScreen();
+
+/**
+ * Demo only: show the sign-in code on the login page instead of (or as well as) emailing it,
+ * so a presenter can sign in as any member, e.g. someone they just signed up.
+ * This lets anyone who knows a member's email into that account, so it needs PORTAL_DEMO=1
+ * and refuses to run on live Stripe keys (i.e. once real members are paying).
+ */
+export const codesOnScreen = () => demoEnabled() && stripeMode !== "live";
 
 const WINDOW_MS = 15 * 60_000;
 const CODES_PER_EMAIL = 3;   // per 15 minutes, counted in the database (shared by all instances)
@@ -66,20 +76,20 @@ const spendCode = (id: string) =>
     return true;
   });
 
-export type SendResult = "sent" | "slow" | "unavailable";
+export type SendResult = { status: "sent"; demoCode?: string } | { status: "slow" } | { status: "unavailable" };
 
 /** Emails a code if the address belongs to a member. Returns "sent" either way. */
 export async function sendLoginCode(rawEmail: string, ip = "unknown"): Promise<SendResult> {
-  if (!signInAvailable()) return "unavailable";
+  if (!signInAvailable()) return { status: "unavailable" };
   const email = normEmail(rawEmail);
-  if (!email.includes("@")) return "sent";
+  if (!email.includes("@")) return { status: "sent" };
   // Cheap per-instance guard first (also covers emails that aren't members), then the real limits.
-  if (!rateLimit(`portal-code-ip:${ip}`, CODES_PER_IP, WINDOW_MS)) return "slow";
+  if (!rateLimit(`portal-code-ip:${ip}`, CODES_PER_IP, WINDOW_MS)) return { status: "slow" };
   const [byEmail, byIp] = await Promise.all([recentCodes({ email }), ip === "unknown" ? [] : recentCodes({ ip })]);
-  if (byEmail.length >= CODES_PER_EMAIL || byIp.length >= CODES_PER_IP) return "slow";
+  if (byEmail.length >= CODES_PER_EMAIL || byIp.length >= CODES_PER_IP) return { status: "slow" };
 
   const member = await db.findOne("members", { email });
-  if (!member) return "sent";
+  if (!member) return { status: "sent" };
 
   // Only the newest code works.
   for (const old of await unusedCodes(email)) await spendCode(old.id);
@@ -88,12 +98,14 @@ export async function sendLoginCode(rawEmail: string, ip = "unknown"): Promise<S
     email, member_id: member.id, code_hash: codeHash(email, code), ip,
     expires_at: new Date(Date.now() + CODE_MS).toISOString(), attempts: 0, used_at: null,
   });
-  await sendEmail({
-    to: email,
-    subject: `${code} is your NextFab sign-in code`,
-    text: `Your NextFab member portal sign-in code is ${code}.\nIt expires in 10 minutes. If you didn't ask for it, you can ignore this email.`,
-  });
-  return "sent";
+  if (mailConfigured()) {
+    await sendEmail({
+      to: email,
+      subject: `${code} is your NextFab sign-in code`,
+      text: `Your NextFab member portal sign-in code is ${code}.\nIt expires in 10 minutes. If you didn't ask for it, you can ignore this email.`,
+    });
+  }
+  return { status: "sent", demoCode: codesOnScreen() ? code : undefined };
 }
 
 export type VerifyResult = "ok" | "bad" | "expired" | "slow";

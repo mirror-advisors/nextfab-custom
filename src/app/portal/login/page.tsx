@@ -3,7 +3,8 @@ import { redirect } from "next/navigation";
 import type { Metadata } from "next";
 import { Logo } from "@/components/SiteHeader";
 import { sendCodeAction, verifyCodeAction } from "../actions";
-import { signInAvailable } from "@/lib/portal-auth";
+import { codesOnScreen, signInAvailable } from "@/lib/portal-auth";
+import { cookies } from "next/headers";
 import { currentMember } from "@/lib/portal-member";
 import { demoEnabled, PERSONAS } from "@/lib/portal-mock";
 
@@ -22,6 +23,8 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
   const { step, error } = await searchParams;
   if (await currentMember()) redirect("/portal");
   const available = signInAvailable();
+  const demoCodes = codesOnScreen();
+  const demoCode = demoCodes && step === "code" ? (await cookies()).get("nf_portal_demo_code")?.value : undefined;
   const message = error ? ERRORS[error] : null;
 
   return (
@@ -42,7 +45,16 @@ export default async function Login({ searchParams }: { searchParams: Promise<{ 
               <p className="text-sm text-[#5b6b73]">If that email belongs to a NextFab member, we sent a 6-digit code. It expires in 10 minutes.</p>
               <input name="code" required aria-label="6-digit code" inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} placeholder="123456" className="nf-input text-center text-2xl tracking-[.5em]" />
               <button className="nf-btn w-full py-3">Sign in</button>
-              {process.env.NODE_ENV !== "production" && <p className="text-center text-xs text-[#5b6b73]">Local development: the code is printed in the server console.</p>}
+              {demoCodes ? (
+                demoCode ? (
+                  <div className="rounded-lg border border-[#e5d39b] bg-[#fffaf0] px-3 py-2.5 text-center text-[#3d2f05]">
+                    <p className="text-[11px] font-semibold uppercase tracking-[.14em] text-[#8a7320]">Demo: no email is sent</p>
+                    <p className="mt-1 font-mono text-2xl tracking-[.3em]">{demoCode}</p>
+                  </div>
+                ) : (
+                  <p className="rounded-lg border border-[#e5d39b] bg-[#fffaf0] px-3 py-2 text-center text-xs text-[#5a4710]">Demo: no code was made. Is that email a member? Someone who just finished the sign-up form works.</p>
+                )
+              ) : process.env.NODE_ENV !== "production" && <p className="text-center text-xs text-[#5b6b73]">Local development: the code is printed in the server console.</p>}
               <Link href="/portal/login" className="block text-center text-sm text-nf-blue">Use a different email</Link>
             </form>
           ) : (

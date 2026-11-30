@@ -151,6 +151,7 @@ export default function DemoPanel({ current, personas, screens, toggles, pending
             </a>
           ))}
         </div>
+        <p className="mt-2 text-[12px] text-[#6b5a1e]">Then sign out and sign in with the new member&apos;s email: in demo mode the code shows on the sign-in page.</p>
       </section>
 
       <form action={demoResetAction}>

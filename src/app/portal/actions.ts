@@ -11,15 +11,21 @@ import { createRequest, CANCEL_REASONS, PLAN_CHOICES, ADDON_CHOICES } from "@/li
 import { REQUEST_ERRORS, type RequestErrorCode } from "@/lib/portal-errors";
 
 const LOGIN_EMAIL = "nf_portal_login";
+const DEMO_CODE = "nf_portal_demo_code";
 const ip = async () => clientIp(await headers());
 
 // ---------- sign-in ----------
 export async function sendCodeAction(fd: FormData) {
   const email = String(fd.get("email") ?? "").trim().toLowerCase().slice(0, 200);
   const result = await sendLoginCode(email, await ip());
-  if (result === "unavailable") redirect("/portal/login?error=unavailable");
-  if (result === "slow") redirect("/portal/login?error=slow");
-  (await cookies()).set(LOGIN_EMAIL, email, { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/portal", maxAge: 15 * 60 });
+  if (result.status === "unavailable") redirect("/portal/login?error=unavailable");
+  if (result.status === "slow") redirect("/portal/login?error=slow");
+  const jar = await cookies();
+  const opts = { httpOnly: true, sameSite: "lax" as const, secure: process.env.NODE_ENV === "production", path: "/portal", maxAge: 10 * 60 };
+  jar.set(LOGIN_EMAIL, email, { ...opts, maxAge: 15 * 60 });
+  // Demo only (codesOnScreen): the login page shows the code instead of an email.
+  if (result.demoCode) jar.set(DEMO_CODE, result.demoCode, opts);
+  else jar.delete({ name: DEMO_CODE, path: "/portal" });
   redirect("/portal/login?step=code");
 }
 
@@ -29,7 +35,8 @@ export async function verifyCodeAction(fd: FormData) {
   if (!email) redirect("/portal/login?error=expired");
   const result = await verifyLoginCode(email, String(fd.get("code") ?? ""), await ip());
   if (result === "ok") {
-    jar.delete(LOGIN_EMAIL);
+    jar.delete({ name: LOGIN_EMAIL, path: "/portal" });
+    jar.delete({ name: DEMO_CODE, path: "/portal" });
     jar.delete("nf_portal_demo");
     jar.delete("nf_portal_demo_state");
     redirect("/portal");
