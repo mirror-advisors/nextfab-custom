@@ -5,7 +5,8 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { clientIp } from "@/lib/rate-limit";
 import { endSession, sendLoginCode, verifyLoginCode } from "@/lib/portal-auth";
-import { billingPortalUrl, requireMember, groupRoster, memberBilling, memberRequests, type PortalMember, type RequestType } from "@/lib/portal-member";
+import { billingPortalUrl, requireMember, groupRoster, memberBilling, memberRequests, type PortalMember, type RequestType, type MemberRequest } from "@/lib/portal-member";
+import { demoRequest, readDemoState, writeDemoState } from "@/lib/portal-demo";
 import { createRequest, CANCEL_REASONS, PLAN_CHOICES, ADDON_CHOICES } from "@/lib/requests";
 import { REQUEST_ERRORS, type RequestErrorCode } from "@/lib/portal-errors";
 
@@ -30,6 +31,7 @@ export async function verifyCodeAction(fd: FormData) {
   if (result === "ok") {
     jar.delete(LOGIN_EMAIL);
     jar.delete("nf_portal_demo");
+    jar.delete("nf_portal_demo_state");
     redirect("/portal");
   }
   redirect(result === "bad" ? "/portal/login?step=code&error=bad" : `/portal/login?error=${result}`);
@@ -37,7 +39,9 @@ export async function verifyCodeAction(fd: FormData) {
 
 export async function signOutAction() {
   await endSession();
-  (await cookies()).delete("nf_portal_demo");
+  const jar = await cookies();
+  jar.delete("nf_portal_demo");
+  jar.delete("nf_portal_demo_state");
   redirect("/portal/login");
 }
 
@@ -60,7 +64,14 @@ type SendResult = { ok: true } | { ok: false; code: RequestErrorCode };
 type NewRequest = { type: RequestType; reason?: string; note?: string; details?: Record<string, unknown> };
 
 async function send(me: PortalMember, r: NewRequest): Promise<SendResult> {
-  if (me.demo || !me.memberId) return { ok: true }; // demo personas have no record to attach a request to
+  if (me.demo) {
+    // Demo: keep the request in this browser's demo cookie so the pages show it back.
+    const state = await readDemoState(me.id);
+    state.requests = [demoRequest(r.type, { reason: r.reason, note: r.note, details: (r.details as MemberRequest["details"]) ?? null }), ...state.requests];
+    await writeDemoState(me.id, state);
+    return { ok: true };
+  }
+  if (!me.memberId) return { ok: true };
   try {
     await createRequest({ memberId: me.memberId, type: r.type, reason: r.reason ?? null, note: r.note ?? null, details: r.details ?? null, source: "portal" });
     return { ok: true };

@@ -13,6 +13,7 @@ import { stripe, siteUrl } from "./integration";
 import { customerBilling, ensurePortalConfig } from "./admin-stripe";
 import { sessionMember } from "./portal-auth";
 import { currentPersona, demoEnabled, type Billing, type Persona } from "./portal-mock";
+import { applyDemoState, readDemoState } from "./portal-demo";
 
 const str = (v: unknown) => (v == null ? "" : String(v));
 const today = () => new Date().toISOString().slice(0, 10);
@@ -73,7 +74,8 @@ export const currentMember = cache(async (): Promise<PortalMember | null> => {
     return { ...toPersona(m, group), memberId: m.id, groupId: group?.id ?? null, stripeCustomerId: cus.startsWith("cus_") ? cus : null };
   }
   if (demoEnabled() && (await cookies()).has("nf_portal_demo")) {
-    return { ...(await currentPersona()), memberId: null, groupId: null, stripeCustomerId: null };
+    const p = await currentPersona();
+    return { ...applyDemoState(p, await readDemoState(p.id)), memberId: null, groupId: null, stripeCustomerId: null };
   }
   return null;
 });
@@ -168,7 +170,8 @@ export type MemberRequest = {
 
 /** The member's requests to staff, newest first. Null if they couldn't be loaded. */
 export const memberRequests = cache(async (me: PortalMember): Promise<MemberRequest[] | null> => {
-  if (me.demo || !me.memberId) return [];
+  if (me.demo) return (await readDemoState(me.id)).requests;
+  if (!me.memberId) return [];
   try {
     const rows = await db.list("member_requests", { eq: { member_id: me.memberId }, order: "created_at" });
     return rows.map((r) => ({

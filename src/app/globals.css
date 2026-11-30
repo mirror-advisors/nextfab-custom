@@ -66,3 +66,9 @@ body {
 .nf-label { display: block; font-size: 13px; font-weight: 500; color: #33424a; margin-bottom: .3rem; text-transform: uppercase; letter-spacing: .06em; }
 .nf-req::after { content: " *"; color: #d64545; }
 .nf-err { color: #c53030; font-size: 13px; margin-top: .3rem; }
+
+/* Portal demo panel (PORTAL_DEMO=1): on wide screens, make room for the open panel
+   instead of covering the page. DemoPanel sets data-demo-panel on <html>. */
+@media (min-width: 1024px) {
+  html[data-demo-panel="open"] .portal-shell { padding-right: 19.5rem; }
+}
