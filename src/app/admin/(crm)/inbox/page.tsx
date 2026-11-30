@@ -5,9 +5,13 @@ import { audit } from "@/lib/audit";
 import { inboxItems, setInboxState, KIND_LABEL, type InboxKind } from "@/lib/inbox";
 import { money } from "@/lib/pricing";
 import { Badge, PageHead, fmtDateTime } from "@/components/admin/ui";
+import { AiBriefButton } from "@/components/admin/ai/AiBrief";
+import { aiEnabled } from "@/lib/ai";
+
+export const maxDuration = 60;
 
 const TONE: Record<InboxKind, "red" | "amber" | "blue" | "gray"> = {
-  payment_failed: "red", signup_error: "red", unpaid_signup: "amber", refund_request: "amber", access24: "blue", member_request: "blue", group_approval: "amber",
+  payment_failed: "red", signup_error: "red", unpaid_signup: "amber", refund_request: "amber", access24: "blue", member_request: "blue", group_approval: "amber", discount_check: "gray",
 };
 
 function age(iso: string) {
@@ -23,6 +27,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
   const all = await inboxItems();
   const visible = all.filter((i) => (show === "all" ? true : i.status === "open"));
   const kinds = Object.keys(KIND_LABEL) as InboxKind[];
+  const ai = aiEnabled();
   const list = tab && kinds.includes(tab as InboxKind) ? visible.filter((i) => i.kind === tab) : visible;
   const back = `/admin/inbox${tab && /^[a-z_]+$/.test(tab) ? `?tab=${tab}` : ""}`;
 
@@ -69,6 +74,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
                   <span className="font-normal text-gray-600"> · {i.title}</span>
                 </p>
                 <p className="truncate text-xs text-gray-500">{i.detail}</p>
+                {ai && i.memberId && i.status === "open" && <div className="mt-1.5"><AiBriefButton memberId={i.memberId} /></div>}
               </div>
               {i.amount !== null && <span className="w-20 text-right font-medium">{money(i.amount)}</span>}
               <span className="w-16 text-right text-xs text-gray-500" title={fmtDateTime(i.since, true)}>{age(i.since)}</span>

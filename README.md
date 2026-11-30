@@ -41,6 +41,29 @@ Staff console: `/admin`. Sign in with a demo staff account (`manager@`, `members
 - **Maker Series:** each course shows who enrolled, what they paid and which coupon they used.
 - **Supabase:** run `supabase/migrations/0004_requests_storage.sql`, then seed the new 24-hour prices with `node --env-file=.env.local scripts/stripe-seed.mjs`.
 
+### AI helpers (Gemini)
+
+Turned on with `GEMINI_API_KEY` and `AI_ENABLED=true`; with either missing, no AI panel appears and the console works as before. The AI only drafts, reads and summarises. Staff decide and press every button, and nothing AI writes moves money or changes a record. Results are saved in `ai_notes` (migration `0006_ai_notes.sql`) so the same question about the same data is asked once.
+
+| Where | What it does |
+|---|---|
+| Dashboard | **Today brief:** the few decisions that matter today, each with the button that fixes it and chips linking to the records behind it. The code groups and counts the Needs-attention items; the AI only ranks and words them. (Idea from Tyron's Tetra Ops morning brief.) |
+| Member 360 and Needs attention | **Member brief:** what's going on, up to three next steps using the console's own buttons, and a drafted email to the member (with `[link]` where staff paste a payment link). In the inbox it loads only when staff click **AI brief**. |
+| Sign-up page | **Discount proof check:** is it the right kind of document for the category, does the name match, has it expired. Discounted sign-ups now also appear in Needs attention as **Discount proof** until someone closes them. |
+| 24-hour access page | **Insurance check:** insured name, insurer, policy dates, general liability limit, whether NextFab is named; flags a policy end date that differs from the form and can fill it in. |
+| Member and sign-up photos | **Photo check:** one person, face visible, usable for a door badge. |
+| Requests | **Draft a note:** approval, question and rejection notes to pick from, plus a plan to offer when a cancellation is about cost or low use. The audit log records when a note started as an AI draft. |
+| Reports | **This week, in plain words:** the code counts the last 7 days against the 7 before; the AI only writes it up. Money figures only for roles that can see revenue. |
+
+**Limits and safety (tested before merge):**
+- **Cost:** at most `AI_DAILY_LIMIT` real AI requests per day for everyone (default 300; counted in `ai_calls`), 20 a minute and 200 an hour per staff member. Saved answers are free and still show after the limit. The dashboard brief refreshes at most every 15 minutes, so spam sign-ups can't make every page load call the AI.
+- **Input:** free text is clipped before it's sent (member notes 600 characters, staff notes 2,000), PDFs over 20 pages and files over 8 MB are refused before anything is sent, and answers are capped in length. A file that can never be read is remembered, so reloading doesn't retry it.
+- **Prompt injection:** member text and documents are treated as data. Instructions hidden in them are ignored and flagged to staff only ("For staff:" warning, or a concern on a document check). Links are stripped from anything written to a member.
+- **Bad answers:** every AI answer is checked and repaired into the expected shape before the page uses it.
+- **Secrets:** the Gemini key and prompts stay on the server; the browser never sees them.
+
+Code: `src/lib/ai.ts` (Gemini calls, model fallback when one is busy, saved results), `src/lib/ai-features.ts` (the prompts and what each one is allowed to see), `src/lib/weekly.ts`, `src/components/admin/ai/`. Addresses, phone numbers and dates of birth are never sent.
+
 ### Before going live (QA hardening)
 
 - **Migration:** run `supabase/migrations/0005_qa_hardening.sql`. It adds per-staff passwords, makes the audit log append-only, and allows only one open cancellation per member.
