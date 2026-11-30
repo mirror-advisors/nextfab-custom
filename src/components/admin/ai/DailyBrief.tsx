@@ -12,7 +12,7 @@ import { AiLabel } from "./AiBrief";
 
 const ACTION: Record<string, string> = {
   payment_failed: "Fix payment", unpaid_signup: "Open sign-up", signup_error: "Retry sign-up", access24: "Open request",
-  refund_request: "Review refund", member_request: "Open request", group_approval: "Approve group", discount_check: "Check proof", insurance: "Open member",
+  refund_request: "Review refund", member_request: "Open request", group_approval: "Approve group", discount_check: "Check proof", orientation: "Book orientation", insurance: "Open member",
 };
 
 function greeting(name: string) {

@@ -11,7 +11,7 @@ import { aiEnabled } from "@/lib/ai";
 export const maxDuration = 60;
 
 const TONE: Record<InboxKind, "red" | "amber" | "blue" | "gray"> = {
-  payment_failed: "red", signup_error: "red", unpaid_signup: "amber", refund_request: "amber", access24: "blue", member_request: "blue", group_approval: "amber", discount_check: "gray",
+  payment_failed: "red", signup_error: "red", unpaid_signup: "amber", refund_request: "amber", access24: "blue", member_request: "blue", group_approval: "amber", discount_check: "gray", orientation: "blue",
 };
 
 function age(iso: string) {
