@@ -36,12 +36,23 @@ const UNPAID_AFTER_MIN = 30;
 const name = (r: Row | null | undefined) => (r ? `${r.first_name ?? ""} ${r.last_name ?? ""}`.trim() || String(r.email ?? "") : "Unknown");
 
 export async function inboxItems(): Promise<InboxItem[]> {
-  const [signups, access24, state, invoices, requests] = await Promise.all([
+  const [signups, access24, state, invoices, requests, pendingGroup] = await Promise.all([
     db.list("signups", { limit: 300 }),
     db.list("access24_requests", { eq: { status: "Requested" } }),
     db.list("inbox_state", { limit: 500 }),
     failedInvoices().catch(() => []),
     db.list("member_requests", { eq: { status: "open" } }),
+    db.list("members", { eq: { membership_status: "Pending Approval" } }),
+  ]);
+  // Look up every member, customer and group in one parallel round instead of one at a time
+  // (each lookup is a network trip to the database).
+  const cusOf = (inv: (typeof invoices)[number]) => (typeof inv.customer === "string" ? inv.customer : inv.customer?.id);
+  const memberIds = [...new Set([...access24, ...requests].map((r) => String(r.member_id)))];
+  const groupIds = [...new Set(pendingGroup.map((m) => m.group_id).filter(Boolean).map(String))];
+  const [byCustomer, byId, groups] = await Promise.all([
+    Promise.all(invoices.map((inv) => memberByCustomer(cusOf(inv)))),
+    Promise.all(memberIds.map((id) => db.get("members", id))).then((rows) => new Map(memberIds.map((id, i) => [id, rows[i]]))),
+    Promise.all(groupIds.map((id) => db.get("groups", id))).then((rows) => new Map(groupIds.map((id, i) => [id, rows[i]]))),
   ]);
   const items: Omit<InboxItem, "owner" | "status">[] = [];
   const cutoff = Date.now() - UNPAID_AFTER_MIN * 60_000;
@@ -63,9 +74,8 @@ export async function inboxItems(): Promise<InboxItem[]> {
     }
   }
 
-  for (const inv of invoices) {
-    const cus = typeof inv.customer === "string" ? inv.customer : inv.customer?.id;
-    const m = await memberByCustomer(cus);
+  for (const [i, inv] of invoices.entries()) {
+    const m = byCustomer[i];
     items.push({
       key: `invoice:${inv.id}`, kind: "payment_failed", title: "Renewal payment failed",
       detail: `${inv.attempt_count} attempt${inv.attempt_count === 1 ? "" : "s"}${inv.last_finalization_error?.message ? ` · ${inv.last_finalization_error.message}` : ""}`,
@@ -76,15 +86,15 @@ export async function inboxItems(): Promise<InboxItem[]> {
   }
 
   for (const r of access24) {
-    const m = await db.get("members", String(r.member_id));
+    const m = byId.get(String(r.member_id)) ?? null;
     items.push({
       key: `access24:${r.id}`, kind: "access24", title: "New 24-hour access request", detail: "Needs a safety call",
       memberId: m?.id ?? null, memberName: name(m), amount: null, since: String(r.created_at), href: `/admin/access24/${r.id}`,
     });
   }
 
-  for (const m of await db.list("members", { eq: { membership_status: "Pending Approval" } })) {
-    const g = m.group_id ? await db.get("groups", String(m.group_id)) : null;
+  for (const m of pendingGroup) {
+    const g = m.group_id ? groups.get(String(m.group_id)) ?? null : null;
     items.push({
       key: `group:${m.id}`, kind: "group_approval", title: "Joined a group: confirm they belong", detail: g ? String(g.name) : "Group",
       memberId: m.id, memberName: name(m), amount: null, since: String(m.updated_at ?? m.created_at), href: `/admin/members/${m.id}`,
@@ -92,7 +102,7 @@ export async function inboxItems(): Promise<InboxItem[]> {
   }
 
   for (const r of requests) {
-    const m = await db.get("members", String(r.member_id));
+    const m = byId.get(String(r.member_id)) ?? null;
     const LABEL: Record<string, string> = { cancel: "Wants to cancel", plan_change: "Wants to change plan", group_remove: "Leaving their group", other: "Has a request" };
     items.push({
       key: `request:${r.id}`, kind: "member_request", title: LABEL[String(r.type)] ?? "Has a request",

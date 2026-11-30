@@ -4,7 +4,7 @@ import { requireStaff } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { inboxItems, setInboxState, KIND_LABEL, type InboxKind } from "@/lib/inbox";
 import { money } from "@/lib/pricing";
-import { Badge, PageHead } from "@/components/admin/ui";
+import { Badge, PageHead, fmtDateTime } from "@/components/admin/ui";
 
 const TONE: Record<InboxKind, "red" | "amber" | "blue" | "gray"> = {
   payment_failed: "red", signup_error: "red", unpaid_signup: "amber", refund_request: "amber", access24: "blue", member_request: "blue", group_approval: "amber",
@@ -71,7 +71,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
                 <p className="truncate text-xs text-gray-500">{i.detail}</p>
               </div>
               {i.amount !== null && <span className="w-20 text-right font-medium">{money(i.amount)}</span>}
-              <span className="w-16 text-right text-xs text-gray-500" title={i.since}>{age(i.since)}</span>
+              <span className="w-16 text-right text-xs text-gray-500" title={fmtDateTime(i.since, true)}>{age(i.since)}</span>
               <span className="w-32 truncate text-xs text-gray-500">{i.owner ? `Owner: ${i.owner}` : "No owner"}{i.status !== "open" ? ` · ${i.status}` : ""}</span>
               <div className="flex items-center gap-2">
                 <Link href={i.href} className="rounded bg-nf-navy px-3 py-1.5 text-sm text-white">Open</Link>

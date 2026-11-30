@@ -27,14 +27,14 @@ function failTo(back: string, msg: string): never {
 type SP = { e?: string; saved?: string; converted?: string; ok?: string; link?: string; linkFor?: string };
 
 export default async function MemberDetail({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<SP> }) {
-  const me = await requireStaff("view_members");
   const { id } = await params;
   const sp = await searchParams;
-  const m = await db.get("members", id);
+  // Sign-in check, the member and the group list don't depend on each other: fetch together.
+  const [me, m, groupList] = await Promise.all([requireStaff("view_members"), db.get("members", id), sortedGroups()]);
   if (!m) notFound();
   const fullName = `${m.first_name} ${m.last_name ?? ""}`.trim();
   const customerId = String(m.stripe_customer_id ?? "");
-  const sections = memberSections(await sortedGroups());
+  const sections = memberSections(groupList);
   const [signups, history, juniors, photo, access24, log, group, billing, refundRequests, requests] = await Promise.all([
     db.list("signups", { eq: { member_id: id } }),
     db.list("lead_status_history", { eq: { member_id: id }, order: "created_at", ascending: true }),
