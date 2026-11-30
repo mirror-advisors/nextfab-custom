@@ -34,7 +34,7 @@ Staff console: `/admin`. Sign in with a demo staff account (`manager@`, `members
 | `/admin/groups/[id]` | Roster with each member's Stripe status, seat count, group contact, invite link, and **Remove from group** (ends their zero-cost group subscription) |
 | `/admin/reports` | Members by plan, joins and cancellations, monthly recurring revenue, one-time revenue and refunds, the sign-up funnel, payment health, coupon use, leads by source and why members cancel. Every report exports to CSV. Revenue reports are for managers and read-only users only. |
 
-- **Portal → console API:** `POST /api/portal/requests` (and `GET ?email=`) with the `x-portal-key: $PORTAL_API_KEY` header. This is the contract the member portal uses; the request and response shapes are in `src/app/api/portal/requests/route.ts`.
+- **Member portal → requests:** the portal lives in this app, so its server code calls `createRequest()` in `src/lib/requests.ts` directly (source `"portal"`). Take the member from the signed-in session, never from a form field.
 - **Approved cancellations** run to the end of the paid period (`cancel_at_period_end`). The webhook sets the member to Cancelled on `customer.subscription.deleted`.
 - **Changing between monthly and six-month billing** restarts the billing period, so Stripe charges the new period at once, minus credit for unused time. Other plan changes are prorated onto the next invoice.
 - **24-hour access:** approving can add the 24-hour access price to the member's subscription (monthly, or 6-monthly on the bundle).
