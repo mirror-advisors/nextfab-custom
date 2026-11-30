@@ -1,9 +1,9 @@
 "use client";
 import Link from "next/link";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  ADDONS, DISCOUNT_PLANS, DISCOUNT_TYPES, PLANS, SIGNUP_TYPES, computeQuote, money,
+  ADDONS, DISCOUNT_PLANS, DISCOUNT_TYPES, PLANS, SIGNUP_TYPES, computeQuote, couponSummary, money,
   type AddonId, type Coupon, type DiscountPlanId, type PlanId, type SignupType,
 } from "@/lib/pricing";
 import { MSG, ageOn, checkFile, validateSignup, type FieldErrors } from "@/lib/validation";
@@ -64,13 +64,28 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
     const r = await fetch("/api/coupon", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code }) }).then((r) => r.json());
     if (r.valid) {
       setCoupon(r.coupon);
-      setCouponMsg({ ok: true, text: `Coupon Applied — ${r.coupon.percent_off ? `${r.coupon.percent_off}% off` : `${money(r.coupon.amount_off)} off`}` });
+      setCouponMsg(null);
       setErr("coupon_code");
     } else {
       setCoupon(null);
-      setCouponMsg({ ok: false, text: "Coupon not found" });
+      setCouponMsg({ ok: false, text: "Coupon not valid" });
     }
   }
+
+  // Coming back from the payment page: re-check the coupon that was on the sign-up.
+  useEffect(() => {
+    if (initial.coupon_code) void applyCoupon();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const couponLimited = !!coupon && quote.subtotal > 0 && quote.discount === 0;
+  const couponText = coupon
+    ? couponLimited
+      ? coupon.minimum_amount && quote.subtotal < coupon.minimum_amount
+        ? `${coupon.code} needs an order of at least ${money(coupon.minimum_amount)}`
+        : `${coupon.code} doesn't apply to what you selected`
+      : `Coupon Applied: ${coupon.code}, ${couponSummary(coupon, quote.interval)}`
+    : null;
 
   function onFile(name: string) {
     return (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -95,6 +110,7 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
       signature: !!signature,
     });
     if (couponInput.trim() && !coupon) errs.coupon_code = "Apply a valid coupon or clear the field";
+    if (couponLimited) errs.coupon_code = couponText ?? "Coupon not valid";
     setErrors(errs);
     if (Object.keys(errs).length) {
       const first = Object.keys(errs)[0];
@@ -334,8 +350,18 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
           </ul>
           <dl className="mt-5 space-y-2 border-t border-white/15 pt-4 text-sm">
             <div className="flex justify-between"><dt>Sub Total</dt><dd>{money(quote.subtotal)}</dd></div>
-            {quote.discount > 0 && <div className="flex justify-between text-nf-ice"><dt>Coupon</dt><dd>−{money(quote.discount)}</dd></div>}
-            <div className="flex items-baseline justify-between pt-2 text-lg font-semibold"><dt>Total Amount</dt><dd className="text-2xl">{money(quote.total)}{quote.interval && quote.interval !== "one-time" && <span className="text-sm font-normal text-white/60"> / {quote.interval}</span>}</dd></div>
+            {quote.discount > 0 && <div className="flex justify-between text-nf-ice"><dt>Coupon Applied ({coupon?.code})</dt><dd>−{money(quote.discount)}</dd></div>}
+            <div className="flex items-baseline justify-between pt-2 text-lg font-semibold">
+              <dt>{quote.interval && quote.interval !== "one-time" ? "Due today" : "Total Amount"}</dt>
+              <dd className="text-2xl">{money(quote.total)}</dd>
+            </div>
+            {quote.interval && quote.interval !== "one-time" && quote.subtotal > 0 && (
+              <p className="text-right text-xs text-white/60">
+                {coupon?.duration === "repeating" && quote.discount > 0
+                  ? `${money(quote.total)} / ${quote.interval} for the first ${coupon.duration_in_months} months, then ${money(quote.subtotal)}`
+                  : `Then ${money(coupon?.duration === "forever" ? quote.total : quote.subtotal)} / ${quote.interval}`}
+              </p>
+            )}
           </dl>
 
           {type !== "group" && (
@@ -345,14 +371,24 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
                 <input id="coupon_code" name="coupon_code" value={couponInput} onChange={(e) => { setCouponInput(e.target.value); setCoupon(null); setCouponMsg(null); }} className="nf-input !rounded-none text-nf-ink" placeholder="Code" />
                 <button type="button" onClick={applyCoupon} className="bg-nf-tile px-4 text-sm font-medium hover:bg-nf-sky">Apply</button>
               </div>
-              {(couponMsg || errors.coupon_code) && <p className={`mt-1 text-sm ${couponMsg?.ok ? "text-nf-ice" : "text-red-300"}`}>{couponMsg?.text ?? errors.coupon_code}</p>}
+              {(couponMsg || couponText || errors.coupon_code) && (
+                <p className={`mt-1 text-sm ${couponText && !couponLimited ? "text-nf-ice" : couponMsg?.ok ? "text-nf-ice" : "text-red-300"}`}>{couponMsg?.text ?? couponText ?? errors.coupon_code}</p>
+              )}
             </div>
           )}
 
           <button type="submit" disabled={submitting} className="nf-btn mt-6 w-full py-3 text-base uppercase tracking-wider">
             {submitting ? "Saving…" : "Continue"}
           </button>
-          <p className="mt-3 text-center text-xs text-white/50">{quote.total > 0 ? "You'll confirm payment securely on the next step." : "No payment is due today."}</p>
+          <p className="mt-3 text-center text-xs text-white/50">
+            {quote.total > 0
+              ? "You'll pay securely with Stripe on the next step."
+              : type === "group" && quote.lines.length
+                ? "Your group pays. You'll save a card with Stripe on the next step."
+                : quote.lines.length
+                  ? "Nothing is due today. You'll save a card with Stripe for future payments."
+                  : "No payment is due today."}
+          </p>
         </div>
         {Object.keys(errors).length > 0 && !errors._form && (
           <p className="mt-3 bg-red-50 p-3 text-sm text-red-800">Please fix {Object.keys(errors).length} highlighted field{Object.keys(errors).length > 1 ? "s" : ""}.</p>

@@ -59,7 +59,7 @@ export async function POST(req: Request) {
   let coupon = null;
   if (f.coupon_code && type !== "group") {
     coupon = await lookupCoupon(f.coupon_code);
-    if (!coupon) errors.coupon_code = "Coupon not found";
+    if (!coupon) errors.coupon_code = "Coupon not valid";
   }
 
   if (Object.keys(errors).length) return NextResponse.json({ ok: false, errors }, { status: 422 });
@@ -74,6 +74,13 @@ export async function POST(req: Request) {
     hasGroup: Boolean(group),
     coupon,
   });
+
+  if (coupon && coupon.minimum_amount && quote.subtotal < coupon.minimum_amount) {
+    return NextResponse.json({ ok: false, errors: { coupon_code: `This coupon needs an order of at least $${coupon.minimum_amount}` } }, { status: 422 });
+  }
+  if (coupon && quote.discount === 0) {
+    return NextResponse.json({ ok: false, errors: { coupon_code: "This coupon doesn't apply to what you selected" } }, { status: 422 });
+  }
 
   const folder = `signups/${normEmail(f.email).replace(/[^a-z0-9]/g, "_")}`;
   const photo_path = photo && photo.size > 0 ? await saveFile(folder, photo, photo.name) : existing?.photo_path;

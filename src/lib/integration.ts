@@ -5,7 +5,8 @@
 // It's idempotent, so staff can safely press "Retry" from the admin.
 import Stripe from "stripe";
 import { db, normEmail, type Row } from "./store";
-import { PLANS, DISCOUNT_PLANS, type PlanId, type DiscountPlanId } from "./pricing";
+import { PLANS, DISCOUNT_PLANS, type Coupon, type PlanId, type DiscountPlanId, type QuoteLine } from "./pricing";
+import catalog from "./stripe-catalog.json";
 
 const stripeKey = process.env.STRIPE_SECRET_KEY;
 export const stripe = stripeKey ? new Stripe(stripeKey) : null;
@@ -15,29 +16,85 @@ export function siteUrl() {
   return process.env.NEXT_PUBLIC_SITE_URL || "http://localhost:3000";
 }
 
-export async function lookupCoupon(code: string) {
+// ---- Stripe catalog: our quote line keys → Stripe Price IDs (lookup_key "nf_<key>") ----
+type CatalogEntry = { name: string; amount: number; interval?: "month"; interval_count?: number };
+const CATALOG = catalog.prices as Record<string, CatalogEntry>;
+let priceCache: { at: number; byKey: Map<string, Stripe.Price> } | null = null;
+
+async function stripePrices(): Promise<Map<string, Stripe.Price>> {
+  if (!stripe) return new Map();
+  if (priceCache && Date.now() - priceCache.at < 5 * 60_000) return priceCache.byKey;
+  const byKey = new Map<string, Stripe.Price>();
+  const keys = Object.keys(CATALOG).map((k) => `nf_${k}`);
+  for (let i = 0; i < keys.length; i += 10) {
+    const res = await stripe.prices.list({ lookup_keys: keys.slice(i, i + 10), active: true, limit: 10 });
+    for (const p of res.data) if (p.lookup_key) byKey.set(p.lookup_key.slice(3), p);
+  }
+  priceCache = { at: Date.now(), byKey };
+  return byKey;
+}
+
+const productId = (p: Stripe.Price) => (typeof p.product === "string" ? p.product : p.product.id);
+
+// ---- Coupons: members type a Stripe promotion code (preferred) or a coupon ID ----
+function fromStripeCoupon(code: string, coupon: Stripe.Coupon, byProduct: Map<string, string>, minimum?: number | null): Coupon | null {
+  if (!coupon.valid) return null;
+  if (coupon.amount_off && coupon.currency && coupon.currency !== "usd") return null;
+  const products = coupon.applies_to?.products ?? null;
+  return {
+    code,
+    name: coupon.name ?? null,
+    amount_off: coupon.amount_off ? coupon.amount_off / 100 : null,
+    percent_off: coupon.percent_off ?? null,
+    duration: coupon.duration as Coupon["duration"],
+    duration_in_months: coupon.duration_in_months ?? null,
+    applies_to: products ? products.map((id) => byProduct.get(id)).filter((k): k is string => Boolean(k)) : null,
+    minimum_amount: minimum ?? null,
+  };
+}
+
+export type StripeDiscount = { coupon: string } | { promotion_code: string };
+
+// Returns the coupon for display/pricing plus how to hand it to Stripe Checkout.
+export async function resolveCoupon(code: string): Promise<{ coupon: Coupon; discount: StripeDiscount | null } | null> {
   const c = code.trim();
-  if (!c) return null;
+  if (!c || c.length > 64) return null;
   if (stripe) {
+    const prices = await stripePrices();
+    const byProduct = new Map([...prices].map(([k, p]) => [productId(p), k]));
+    // 1) A promotion code: the customer-facing code, case-insensitive in Stripe.
+    const promos = await stripe.promotionCodes.list({ code: c, active: true, limit: 1, expand: ["data.promotion.coupon"] });
+    const promo = promos.data[0];
+    if (promo) {
+      const raw = (promo as unknown as { promotion?: { coupon?: string | Stripe.Coupon }; coupon?: string | Stripe.Coupon }).promotion?.coupon
+        ?? (promo as unknown as { coupon?: string | Stripe.Coupon }).coupon;
+      const coupon = typeof raw === "string" ? await stripe.coupons.retrieve(raw, { expand: ["applies_to"] }) : raw;
+      // first_time_transaction and per-customer limits are enforced by Stripe at checkout.
+      const min = promo.restrictions?.minimum_amount && promo.restrictions.minimum_amount_currency === "usd" ? promo.restrictions.minimum_amount / 100 : null;
+      // Expanded coupons can omit applies_to; fetch it when the coupon is product-limited.
+      const full = coupon && !("applies_to" in coupon) ? await stripe.coupons.retrieve(coupon.id, { expand: ["applies_to"] }) : coupon;
+      const out = full ? fromStripeCoupon(promo.code, full, byProduct, min) : null;
+      return out ? { coupon: out, discount: { promotion_code: promo.id } } : null;
+    }
+    // 2) A raw coupon ID (staff-made coupons without a promotion code).
     try {
-      const coupon = await stripe.coupons.retrieve(c);
-      if (!coupon.valid) return null;
-      return { code: coupon.id, amount_off: coupon.amount_off ? coupon.amount_off / 100 : null, percent_off: coupon.percent_off ?? null };
+      const coupon = await stripe.coupons.retrieve(c, { expand: ["applies_to"] });
+      const out = fromStripeCoupon(coupon.id, coupon, byProduct);
+      return out ? { coupon: out, discount: { coupon: coupon.id } } : null;
     } catch {
-      // fall through: also allow Stripe promotion codes
-      const promos = await stripe.promotionCodes.list({ code: c, active: true, limit: 1 });
-      const p = promos.data[0];
-      if (!p) return null;
-      // API versions differ on where the coupon lives on a promotion code.
-      const raw = (p as unknown as { coupon?: unknown; promotion?: { coupon?: unknown } }).coupon ?? (p as unknown as { promotion?: { coupon?: unknown } }).promotion?.coupon;
-      const coupon = typeof raw === "string" ? await stripe.coupons.retrieve(raw) : (raw as Stripe.Coupon);
-      if (!coupon?.valid) return null;
-      return { code: coupon.id, amount_off: coupon.amount_off ? coupon.amount_off / 100 : null, percent_off: coupon.percent_off ?? null };
+      return null;
     }
   }
   const row = await db.findOne("coupons", { code: c.toUpperCase() });
   if (!row || row.active === false) return null;
-  return { code: String(row.code), amount_off: (row.amount_off as number) ?? null, percent_off: (row.percent_off as number) ?? null };
+  return {
+    coupon: { code: String(row.code), amount_off: (row.amount_off as number) ?? null, percent_off: (row.percent_off as number) ?? null, duration: "once" },
+    discount: null,
+  };
+}
+
+export async function lookupCoupon(code: string): Promise<Coupon | null> {
+  return (await resolveCoupon(code))?.coupon ?? null;
 }
 
 export function membershipTypeFor(s: Row): string {
@@ -105,43 +162,16 @@ export async function runIntegration(signupId: string): Promise<{ redirect: stri
       return { redirect: `/join/thank-you?t=${s.resume_token}`, signup: s };
     }
 
-    const successUrl = `${siteUrl()}/join/thank-you?t=${s.resume_token}`;
+    const successUrl = `${siteUrl()}/join/thank-you?t=${s.resume_token}&session_id={CHECKOUT_SESSION_ID}`;
     const cancelUrl = `${siteUrl()}/join/membership-sign-up?resume=${s.resume_token}`;
     let checkoutUrl: string;
     let customerId = (member.stripe_customer_id as string) || null;
     let sessionId: string;
 
     if (stripe) {
-      if (!customerId) {
-        const c = await stripe.customers.create({
-          email: String(member.email),
-          name: `${s.first_name} ${s.last_name}`,
-          phone: String(s.phone ?? ""),
-          metadata: { member_id: member.id, signup_id: s.id },
-        });
-        customerId = c.id;
-        await db.update("members", member.id, { stripe_customer_id: customerId });
-      }
-      const lines = (s.quote_lines as { label: string; amount: number }[]) ?? [];
-      const recurring = s.interval === "month" ? { interval: "month" as const } : s.interval === "6 months" ? { interval: "month" as const, interval_count: 6 } : null;
-      const total = Number(s.total ?? 0);
-      const session = await stripe.checkout.sessions.create({
-        customer: customerId,
-        mode: total === 0 ? "setup" : recurring ? "subscription" : "payment",
-        currency: "usd",
-        ...(total > 0 && {
-          line_items: lines.filter((l) => l.amount > 0).map((l) => ({
-            quantity: 1,
-            price_data: { currency: "usd", unit_amount: Math.round(l.amount * 100), product_data: { name: l.label }, ...(recurring && { recurring }) },
-          })),
-          ...(s.coupon_code ? { discounts: [{ coupon: String(s.coupon_code) }] } : {}),
-        }),
-        success_url: successUrl,
-        cancel_url: cancelUrl,
-        metadata: { signup_id: s.id, member_id: member.id },
-        client_reference_id: s.id,
-      });
-      checkoutUrl = session.url!;
+      const session = await createCheckout(s, member, customerId, successUrl, cancelUrl);
+      customerId = session.customerId;
+      checkoutUrl = session.url;
       sessionId = session.id;
     } else {
       sessionId = `mock_cs_${s.resume_token}`;
@@ -163,6 +193,101 @@ export async function runIntegration(signupId: string): Promise<{ redirect: stri
     s = await db.update("signups", s.id, { status: "error", integration_status: "Error", integration_error: msg });
     throw Object.assign(new Error(msg), { signup: s });
   }
+}
+
+// Builds the Stripe Checkout session for a saved sign-up.
+//  - Prices come from the Stripe catalog by lookup key, so Stripe reports show real products.
+//  - Anything recurring is a subscription, even when today's total is $0 (100% coupon,
+//    $0 group membership): the subscription still has to exist and the card is saved.
+//    Setup mode is only used for a $0 one-time order.
+//  - The coupon is re-checked here and passed as a promotion code, so Stripe enforces
+//    its limits (expiry, max redemptions, first-time only).
+//  - A re-submitted sign-up expires its earlier open session, so one person can't
+//    have two live payment pages for the same agreement (double charge, #47).
+async function createCheckout(s: Row, member: Row, existingCustomer: string | null, successUrl: string, cancelUrl: string) {
+  if (!stripe) throw new Error("Stripe is not configured");
+  let customerId = existingCustomer && !existingCustomer.startsWith("mock_") ? existingCustomer : null;
+  if (!customerId) {
+    const found = await stripe.customers.list({ email: String(member.email), limit: 1 });
+    customerId = found.data[0]?.id ?? null;
+  }
+  if (!customerId) {
+    const c = await stripe.customers.create({
+      email: String(member.email),
+      name: `${s.first_name} ${s.last_name}`,
+      phone: String(s.phone ?? ""),
+      metadata: { member_id: member.id, signup_id: s.id },
+    });
+    customerId = c.id;
+  }
+  if (member.stripe_customer_id !== customerId) await db.update("members", member.id, { stripe_customer_id: customerId });
+
+  const prev = s.stripe_session_id ? String(s.stripe_session_id) : "";
+  if (prev.startsWith("cs_")) {
+    const old = await stripe.checkout.sessions.retrieve(prev).catch(() => null);
+    if (old?.status === "complete") throw new Error("This sign-up has already been paid.");
+    if (old?.status === "open") await stripe.checkout.sessions.expire(prev).catch(() => null);
+  }
+
+  const lines = ((s.quote_lines as QuoteLine[]) ?? []).filter((l) => l.amount > 0 || l.key === "group_membership");
+  if (!lines.length) throw new Error("Nothing to charge: the sign-up has no plan, course or group.");
+  const recurring = s.interval === "month" || s.interval === "6 months";
+  const total = Number(s.total ?? 0);
+  const mode: Stripe.Checkout.SessionCreateParams.Mode = recurring ? "subscription" : total > 0 ? "payment" : "setup";
+
+  const prices = await stripePrices();
+  const lineItems = lines.map((l) => {
+    const price = l.key ? prices.get(l.key) : undefined;
+    if (price) return { price: price.id, quantity: 1 };
+    // Fallback when the catalog isn't seeded: an inline price with the same amount.
+    const def = l.key ? CATALOG[l.key] : undefined;
+    return {
+      quantity: 1,
+      price_data: {
+        currency: "usd",
+        unit_amount: Math.round(l.amount * 100),
+        product_data: { name: def?.name ?? l.label },
+        ...(recurring && { recurring: { interval: "month" as const, interval_count: s.interval === "6 months" ? 6 : 1 } }),
+      },
+    };
+  });
+
+  const resolved = s.coupon_code ? await resolveCoupon(String(s.coupon_code)) : null;
+  if (s.coupon_code && !resolved) throw new Error(`Coupon ${s.coupon_code} is no longer valid.`);
+  const meta = { signup_id: String(s.id), member_id: String(member.id) };
+
+  const session = await stripe.checkout.sessions.create({
+    customer: customerId,
+    mode,
+    client_reference_id: String(s.id),
+    metadata: meta,
+    // NextFab prices in USD; don't let Stripe show members a converted local currency.
+    adaptive_pricing: { enabled: false },
+    success_url: successUrl,
+    cancel_url: cancelUrl,
+    ...(mode === "setup"
+      ? { currency: "usd", setup_intent_data: { metadata: meta } }
+      : {
+          line_items: lineItems,
+          ...(resolved?.discount ? { discounts: [resolved.discount] } : {}),
+          ...(mode === "subscription"
+            ? { payment_method_collection: "always" as const, subscription_data: { metadata: meta, description: membershipTypeFor(s) || "NextFab membership" } }
+            : { payment_intent_data: { metadata: meta, description: String(s.course_name ?? "Maker Series course") }, invoice_creation: { enabled: true } }),
+        }),
+  });
+  return { id: session.id, url: session.url!, customerId };
+}
+
+// Called when the member lands back on the thank-you page. Confirms with Stripe
+// directly, so a missing or slow webhook never leaves a paid member "Pending Payment".
+export async function confirmCheckout(signupId: string, sessionId?: string | null) {
+  const s = await db.get("signups", signupId);
+  if (!s || !stripe || s.status === "paid" || s.status === "complete") return s;
+  const id = String(s.stripe_session_id ?? "");
+  if (!id.startsWith("cs_") || (sessionId && sessionId !== id)) return s;
+  const session = await stripe.checkout.sessions.retrieve(id);
+  if (session.status === "complete" && session.payment_status !== "unpaid") return markPaid(String(s.id));
+  return s;
 }
 
 export async function markPaid(signupId: string) {

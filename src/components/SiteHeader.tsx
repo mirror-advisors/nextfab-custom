@@ -33,7 +33,7 @@ export default function SiteHeader({ solid = false }: { solid?: boolean }) {
     <header className={`${solid ? "sticky" : "fixed"} inset-x-0 top-0 z-50`}>
       <div className="flex h-7 items-center justify-end bg-gradient-to-r from-[#4fb9e8] to-[#2a8fc9] text-[13px] text-white">
         <p className="hidden flex-1 truncate text-center sm:block">Join Us At NextFab&apos;s Miracle on American Street Gift Market! Saturday, Nov. 21st</p>
-        <Link href="/admin" className="flex h-full items-center gap-1.5 bg-[#2a8fc9] px-6 font-medium sm:px-10">
+        <Link href="/portal/login" className="flex h-full items-center gap-1.5 bg-[#2a8fc9] px-6 font-medium sm:px-10">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M12 12a5 5 0 1 0 0-10 5 5 0 0 0 0 10Zm0 2c-5 0-9 2.5-9 5.5V22h18v-2.5C21 16.5 17 14 12 14Z" /></svg>
           Member Login
         </Link>

@@ -61,7 +61,21 @@ Supabase: run `supabase/migrations/0002_access24.sql` after `0001_init.sql`.
 
 ## Connecting Stripe
 
-Set `STRIPE_SECRET_KEY` (start with test keys). Coupons are then checked against Stripe coupons and promotion codes. Continue creates a Stripe Customer and a Checkout Session: a subscription for monthly or six-month plans, a one-time payment for Maker Series, and setup mode for $0 group sign-ups. Add a webhook to `/api/stripe/webhook` for `checkout.session.completed` and set `STRIPE_WEBHOOK_SECRET`.
+1. Set `STRIPE_SECRET_KEY` (and `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`) in `.env.local`. Start with test keys.
+2. Seed test mode once: `node --env-file=.env.local scripts/stripe-seed.mjs`. This creates every plan, add-on, group and Maker Series price from `src/lib/stripe-catalog.json` (found by lookup key `nf_<key>`), plus four test coupons with matching promotion codes. The script refuses to run against a live key.
+3. Restart the dev server.
+
+How payment works:
+
+- **Prices** come from Stripe Price IDs, looked up by lookup key, so Stripe reports show real products. For NextFab's real account, put the same lookup keys on their existing prices.
+- **Coupons** are what members type: a Stripe promotion code (case-insensitive) or a coupon ID. The form checks them live and shows what's due today and later. The server re-checks them (validity, minimum order, products they apply to) and hands them to Checkout as a promotion code, so Stripe enforces expiry and redemption limits.
+- **Anything recurring is a subscription**, even when $0 is due today (100% coupon, $0 group membership). The card is saved and the subscription exists. Maker Series is a one-time payment with an invoice. Setup mode is only for a $0 one-time order.
+- **Six-Month Bundle add-ons** are billed 6 months at a time (6 × the monthly price), on the same cycle as the bundle.
+- **Re-submitting** a sign-up expires its earlier open payment page, so nobody can pay twice for one agreement. An existing Stripe customer with the same email is reused.
+- **Prices show in USD only** (Stripe's adaptive currency conversion is off).
+- **Confirming payment:** the thank-you page checks the Checkout Session with Stripe, so members go Active even without a webhook. For production, also add a webhook to `/api/stripe/webhook` (`checkout.session.completed`, `checkout.session.async_payment_succeeded`) and set `STRIPE_WEBHOOK_SECRET`. To test it locally, run `stripe listen --forward-to localhost:3005/api/stripe/webhook`.
+
+Test coupons: `WELCOME25` ($25 off the first payment), `MAKER10` (10% off every payment), `FRIENDS20` (20% off for 3 months) and `TEST100` (100% off the first payment, for testing without charges). Test card: 4242 4242 4242 4242, any future date and any CVC.
 
 ## Before production
 
