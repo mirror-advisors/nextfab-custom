@@ -1,5 +1,5 @@
 // Member requests: cancellations, plan / add-on changes, leaving a group, anything else.
-// They arrive from the member portal (POST /api/portal/requests) or are logged by staff
+// They arrive from the member portal (its server code calls createRequest) or are logged by staff
 // from Member 360. The portal never changes billing itself: staff approve here, and only
 // then does the console change Stripe and the member record.
 import Stripe from "stripe";
