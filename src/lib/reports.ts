@@ -85,11 +85,12 @@ export async function signupFunnel(): Promise<Report> {
   const reachedPayment = s.filter((x) => x.stripe_session_id || ["pending_payment", "paid", "complete"].includes(String(x.status))).length;
   const paid = s.filter((x) => ["paid", "complete"].includes(String(x.status))).length;
   const active = s.filter((x) => ["paid", "complete"].includes(String(x.status)) && members.get(String(x.member_id))?.membership_status === "Active").length;
+  const neverPaid = s.filter((x) => x.status === "never_paid").length;
   const pct = (n: number) => (signed ? `${Math.round((n / signed) * 100)}%` : "—");
   return {
     id: "funnel", title: "Sign-up funnel, last 90 days", note: "Starts at a signed agreement; the form doesn't record people who left before signing.",
     columns: ["Step", "People", "Of signed"],
-    rows: [["Signed the agreement", signed, pct(signed)], ["Reached payment", reachedPayment, pct(reachedPayment)], ["Paid", paid, pct(paid)], ["Active member now", active, pct(active)]],
+    rows: [["Signed the agreement", signed, pct(signed)], ["Reached payment", reachedPayment, pct(reachedPayment)], ["Paid", paid, pct(paid)], ["Active member now", active, pct(active)], ["Never paid (closed after 7 days)", neverPaid, pct(neverPaid)]],
   };
 }
 

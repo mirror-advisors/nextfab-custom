@@ -190,12 +190,14 @@ export async function runIntegration(signupId: string): Promise<{ redirect: stri
     let checkoutUrl: string;
     let customerId = (member.stripe_customer_id as string) || null;
     let sessionId: string;
+    let expiresAt: string | null = null;
 
     if (stripe) {
       const session = await createCheckout(s, member, customerId, successUrl, cancelUrl);
       customerId = session.customerId;
       checkoutUrl = session.url;
       sessionId = session.id;
+      expiresAt = session.expiresAt;
     } else {
       // The demo checkout marks people paid without money: never use it in production.
       if (process.env.NODE_ENV === "production") throw new Error("Stripe isn't configured (STRIPE_SECRET_KEY is missing), so payment couldn't start.");
@@ -209,9 +211,12 @@ export async function runIntegration(signupId: string): Promise<{ redirect: stri
       status: "pending_payment",
       stripe_customer_id: customerId,
       stripe_session_id: sessionId,
+      checkout_expires_at: expiresAt,
       integration_status: "Success",
       integration_error: null,
     });
+    // A new payment link reopens a sign-up that was closed as "Never paid".
+    if (member.membership_status === "Never paid") await db.rawUpdate("members", member.id, { membership_status: "Pending Payment" });
     return { redirect: checkoutUrl, signup: s };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -311,7 +316,7 @@ async function createCheckout(s: Row, member: Row, existingCustomer: string | nu
       ? { payment_method_collection: "always" as const, subscription_data: { metadata: meta, description: membershipTypeFor(s) || "NextFab membership" } }
       : { payment_intent_data: { metadata: meta, description: String(s.course_name ?? "Maker Series course") }, invoice_creation: { enabled: true } }),
   });
-  return { id: session.id, url: session.url!, customerId };
+  return { id: session.id, url: session.url!, customerId, expiresAt: session.expires_at ? new Date(session.expires_at * 1000).toISOString() : null };
 }
 
 // Called when the member lands back on the thank-you page. Confirms with Stripe
