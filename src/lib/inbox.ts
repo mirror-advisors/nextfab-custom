@@ -6,7 +6,7 @@ import { db, type Row } from "./store";
 import { failedInvoices, memberByCustomer } from "./admin-stripe";
 import { ago, closeStaleSignups, signupState, PAYING_NOW_MIN } from "./unpaid";
 
-export type InboxKind = "payment_failed" | "unpaid_signup" | "signup_error" | "access24" | "refund_request" | "member_request" | "group_approval" | "discount_check";
+export type InboxKind = "payment_failed" | "unpaid_signup" | "signup_error" | "access24" | "refund_request" | "member_request" | "group_approval" | "discount_check" | "orientation";
 
 export const KIND_LABEL: Record<InboxKind, string> = {
   payment_failed: "Payment failed",
@@ -17,6 +17,7 @@ export const KIND_LABEL: Record<InboxKind, string> = {
   member_request: "Member request",
   group_approval: "Group approval",
   discount_check: "Discount proof",
+  orientation: "Book orientation",
 };
 
 export type InboxItem = {
@@ -39,13 +40,14 @@ const name = (r: Row | null | undefined) => (r ? `${r.first_name ?? ""} ${r.last
 
 export async function inboxItems(): Promise<InboxItem[]> {
   await closeStaleSignups().catch((err) => console.error("[unpaid] couldn't close stale sign-ups", err));
-  const [signups, access24, state, invoices, requests, pendingGroup] = await Promise.all([
+  const [signups, access24, state, invoices, requests, pendingGroup, activeMembers] = await Promise.all([
     db.list("signups", { limit: 300 }),
     db.list("access24_requests", { eq: { status: "Requested" } }),
     db.list("inbox_state", { limit: 500 }),
     failedInvoices().catch(() => []),
     db.list("member_requests", { eq: { status: "open" } }),
     db.list("members", { eq: { membership_status: "Pending Approval" } }),
+    db.list("members", { eq: { membership_status: "Active" } }),
   ]);
   // Look up every member, customer and group in one parallel round instead of one at a time
   // (each lookup is a network trip to the database).
@@ -102,6 +104,22 @@ export async function inboxItems(): Promise<InboxItem[]> {
     items.push({
       key: `access24:${r.id}`, kind: "access24", title: "New 24-hour access request", detail: "Needs a safety call",
       memberId: m?.id ?? null, memberName: name(m), amount: null, since: String(r.created_at), href: `/admin/access24/${r.id}`,
+    });
+  }
+
+  // New members need a New Member Orientation (tour + safety basics; badge pickup) before
+  // using the shop. Replaces Zoho's front-desk onboarding task. Clears itself once staff
+  // enter the orientation date on the member's record. Only members who joined in the last
+  // 60 days, so older members with no date on file don't flood the list.
+  const recent = Date.now() - 60 * 86_400_000;
+  for (const m of activeMembers) {
+    if (m.orientation_date) continue;
+    const joined = String(m.membership_start_date ?? m.created_at ?? "");
+    if (!joined || new Date(joined.length === 10 ? `${joined}T12:00:00Z` : joined).getTime() < recent) continue;
+    items.push({
+      key: `orientation:${m.id}`, kind: "orientation", title: "New member: book their orientation",
+      detail: `${String(m.membership_type ?? "Member")} · joined ${joined.slice(0, 10)} · clears when the orientation date is set on their record`,
+      memberId: m.id, memberName: name(m), amount: null, since: String(m.created_at ?? joined), href: `/admin/members/${m.id}`,
     });
   }
 
