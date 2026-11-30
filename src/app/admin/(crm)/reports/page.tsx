@@ -56,7 +56,7 @@ export default async function Reports() {
       <PageHead title="Reports" sub="Membership, money and where members come from. Every report downloads as CSV for QuickBooks or Google Sheets." />
       {aiEnabled() && <WeeklySummary />}
       {!can(me, "view_revenue") && <p className="mb-4 rounded bg-gray-50 p-3 text-sm text-gray-600">Revenue reports are hidden for your role.</p>}
-      <div className="grid gap-6 xl:grid-cols-2 [&>*]:min-w-0">{reports.map((r) => <ReportCard key={r.id} r={r} />)}</div>
+      <div className="nf-stagger grid gap-6 xl:grid-cols-2 [&>*]:min-w-0">{reports.map((r) => <ReportCard key={r.id} r={r} />)}</div>
     </>
   );
 }

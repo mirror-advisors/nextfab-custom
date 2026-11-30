@@ -47,9 +47,9 @@ export default async function Dashboard() {
           <b>{access24Open} new 24-hour access request{access24Open > 1 ? "s" : ""}</b> waiting for a safety call →
         </Link>
       )}
-      <div className="mb-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="nf-stagger mb-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {stats.map(([l, v, h]) => (
-          <Link key={l} href={h} className="rounded-lg border border-gray-200 bg-white p-5 hover:border-nf-sky">
+          <Link key={l} href={h} className="nf-lift rounded-lg border border-gray-200 bg-white p-5 hover:border-nf-sky">
             <p className="text-xs uppercase tracking-wider text-gray-500">{l}</p>
             <p className="mt-1 text-3xl font-semibold text-nf-navy">{v}</p>
           </Link>

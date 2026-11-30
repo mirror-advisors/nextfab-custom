@@ -93,3 +93,47 @@ body {
   .ty-check { animation: none; stroke-dashoffset: 0; }
   .ty-confetti { display: none; }
 }
+
+/* ---------- Motion & polish (site, staff console, portal) ---------- */
+/* Top progress bar while a page loads (components/motion/RouteProgress.tsx). */
+.nf-progress { position: fixed; inset: 0 0 auto 0; z-index: 100; height: 3px; pointer-events: none; opacity: 0;
+  background: linear-gradient(90deg, #097ab3, #30b7ed 60%, #96e4ff); box-shadow: 0 0 10px rgba(48,183,237,.55);
+  transform-origin: left; transform: scaleX(0); }
+.nf-progress.loading { opacity: 1; animation: nf-progress 10s cubic-bezier(.08,.8,.2,1) forwards; }
+.nf-progress.done { opacity: 0; transform: scaleX(1); transition: transform .2s ease-out, opacity .35s ease .15s; }
+@keyframes nf-progress { 0% { transform: scaleX(0); } 12% { transform: scaleX(.4); } 100% { transform: scaleX(.94); } }
+
+/* Every page fades in (app/**/template.tsx). */
+@keyframes nf-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes nf-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+.nf-page-in { animation: nf-fade .22s ease-out both; }
+
+/* Staff console: smoother controls, visible keyboard focus, rows that rise in. */
+[data-ui="admin"] a, [data-ui="admin"] button { transition: background-color .15s, border-color .15s, color .15s, box-shadow .15s, transform .1s, filter .15s; }
+[data-ui="admin"] button:not(:disabled):active { transform: scale(.97); }
+[data-ui="admin"] :focus-visible { outline: 2px solid #30b7ed; outline-offset: 2px; border-radius: 4px; }
+.nf-stagger > * { animation: nf-rise .32s ease-out both; }
+.nf-stagger > *:nth-child(2) { animation-delay: .03s; } .nf-stagger > *:nth-child(3) { animation-delay: .06s; }
+.nf-stagger > *:nth-child(4) { animation-delay: .09s; } .nf-stagger > *:nth-child(5) { animation-delay: .12s; }
+.nf-stagger > *:nth-child(6) { animation-delay: .15s; } .nf-stagger > *:nth-child(7) { animation-delay: .18s; }
+.nf-stagger > *:nth-child(n+8) { animation-delay: .2s; }
+.nf-lift { transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease; }
+.nf-lift:hover { transform: translateY(-2px); box-shadow: 0 8px 22px -10px rgba(9,30,40,.25); }
+.nf-shimmer { background: linear-gradient(90deg, #eef2f5 0%, #f7f9fb 40%, #eef2f5 80%); background-size: 200% 100%; animation: nf-shimmer 1.2s linear infinite; }
+@keyframes nf-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+
+/* Home page: hero entrance, and sections that fade up as they scroll in (ScrollReveal). */
+.nf-hero-in { animation: nf-hero .9s cubic-bezier(.2,.7,.2,1) both; }
+@keyframes nf-hero { from { opacity: 0; transform: translateY(22px); letter-spacing: .02em; } to { opacity: 1; transform: none; } }
+html.nf-js [data-reveal] { transition: opacity .7s ease, transform .7s cubic-bezier(.2,.7,.2,1); }
+html.nf-js [data-reveal]:not(.is-in) { opacity: 0; transform: translateY(18px); animation: nf-reveal-fallback 0s 4s forwards; }
+@keyframes nf-reveal-fallback { to { opacity: 1; transform: none; } }
+.nf-btn { transition: filter .15s, transform .15s, box-shadow .2s; }
+.nf-btn:hover { box-shadow: 0 6px 18px -8px rgba(9,122,179,.55); }
+
+@media (prefers-reduced-motion: reduce) {
+  .nf-page-in, .nf-stagger > *, .nf-hero-in, .nf-shimmer { animation: none !important; }
+  .nf-progress { display: none; }
+  .nf-lift:hover { transform: none; }
+  html.nf-js [data-reveal], html.nf-js [data-reveal]:not(.is-in) { opacity: 1; transform: none; transition: none; animation: none; }
+}

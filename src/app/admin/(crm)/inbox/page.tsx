@@ -64,7 +64,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
 
       <div className="overflow-hidden rounded-lg border border-gray-200 bg-white">
         {list.length === 0 && <p className="p-10 text-center text-gray-400">Nothing waiting. Nice.</p>}
-        <ul className="divide-y divide-gray-100">
+        <ul className="nf-stagger divide-y divide-gray-100">
           {list.map((i) => (
             <li key={i.key} className={`flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 ${i.status !== "open" ? "opacity-60" : ""}`}>
               <div className="w-36 shrink-0"><Badge tone={TONE[i.kind]}>{KIND_LABEL[i.kind]}</Badge></div>

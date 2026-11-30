@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { Barlow, Barlow_Condensed } from "next/font/google";
+import { Suspense } from "react";
+import RouteProgress from "@/components/motion/RouteProgress";
 import "./globals.css";
 
 // Barlow is the closest open-licence match to NextFab's FF DIN.
@@ -13,8 +15,16 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
-      <body className={`${din.variable} ${display.variable} antialiased`}>{children}</body>
+    // The inline script below adds "nf-js" to <html> before React loads; that difference is expected.
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        {/* Marks that JavaScript runs, so scroll-reveal content is only hidden when it can be revealed. */}
+        <script dangerouslySetInnerHTML={{ __html: "document.documentElement.classList.add('nf-js')" }} />
+      </head>
+      <body className={`${din.variable} ${display.variable} antialiased`}>
+        <Suspense fallback={null}><RouteProgress /></Suspense>
+        {children}
+      </body>
     </html>
   );
 }

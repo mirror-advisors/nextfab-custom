@@ -44,7 +44,7 @@ export function Table({ head, children, empty }: { head: string[]; children: Rea
         <thead className="border-b border-gray-200 bg-gray-50 text-xs uppercase tracking-wider text-gray-500">
           <tr>{head.map((h) => <th key={h} className="whitespace-nowrap px-4 py-3 font-medium">{h}</th>)}</tr>
         </thead>
-        <tbody className="divide-y divide-gray-100">{children}</tbody>
+        <tbody className="nf-stagger divide-y divide-gray-100">{children}</tbody>
       </table>
       {empty && <p className="p-8 text-center text-gray-400">Nothing here yet.</p>}
     </div>
