@@ -142,9 +142,9 @@ export default function Home() {
           <h2 className="text-3xl font-medium">Sign-Up for Our Newsletter</h2>
           <form action="/api/contact" method="post" className="mt-8 grid gap-3 sm:grid-cols-[2fr_1fr_1fr_auto]">
             <input type="hidden" name="source" value="Newsletters" />
-            <input required type="email" name="email" placeholder="Email Address *" className="nf-input text-nf-ink" />
-            <input name="first_name" placeholder="First Name" className="nf-input text-nf-ink" />
-            <input name="last_name" placeholder="Last Name" className="nf-input text-nf-ink" />
+            <input required type="email" name="email" aria-label="Email address" autoComplete="email" placeholder="Email Address *" className="nf-input text-nf-ink" />
+            <input name="first_name" aria-label="First name" autoComplete="given-name" placeholder="First Name" className="nf-input text-nf-ink" />
+            <input name="last_name" aria-label="Last name" autoComplete="family-name" placeholder="Last Name" className="nf-input text-nf-ink" />
             <button className="nf-btn">Subscribe</button>
           </form>
         </div>

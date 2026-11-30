@@ -8,10 +8,13 @@ import { money } from "@/lib/pricing";
 import { can, requireStaff } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { setInboxState } from "@/lib/inbox";
-import { cardUpdateLink, customerBilling, refundInvoice, retryInvoice, stripeDashboardUrl, freshPaymentLink } from "@/lib/admin-stripe";
+import { cardUpdateLink, customerBilling, refundInvoice, retryInvoice, stripeDashboardUrl, freshPaymentLink, invoiceRefundState, safeMemberLink } from "@/lib/admin-stripe";
+import { PENDING_GROUP } from "@/lib/integration";
 import RecordForm, { formValues } from "@/components/admin/RecordForm";
 import ConfirmSubmit from "@/components/admin/ConfirmSubmit";
 import RefundForm from "@/components/admin/RefundForm";
+import LogRequestForm from "@/components/admin/LogRequestForm";
+import { createRequest, CANCEL_REASONS, PLAN_CHOICES, ADDON_CHOICES, REQUEST_LABEL, type RequestType } from "@/lib/requests";
 import CopyLink from "@/components/admin/CopyLink";
 import { Badge, Card, DL, PageHead, fmtDate, fmtDateTime, statusTone } from "@/components/admin/ui";
 
@@ -32,7 +35,7 @@ export default async function MemberDetail({ params, searchParams }: { params: P
   const fullName = `${m.first_name} ${m.last_name ?? ""}`.trim();
   const customerId = String(m.stripe_customer_id ?? "");
   const sections = memberSections(await sortedGroups());
-  const [signups, history, juniors, photo, access24, log, group, billing, refundRequests] = await Promise.all([
+  const [signups, history, juniors, photo, access24, log, group, billing, refundRequests, requests] = await Promise.all([
     db.list("signups", { eq: { member_id: id } }),
     db.list("lead_status_history", { eq: { member_id: id }, order: "created_at", ascending: true }),
     db.list("junior_members", { eq: { parent_member_id: id } }),
@@ -42,6 +45,7 @@ export default async function MemberDetail({ params, searchParams }: { params: P
     m.group_id ? db.get("groups", String(m.group_id)) : null,
     customerBilling(customerId).catch((err) => ({ error: (err as Error).message })),
     db.list("inbox_state", { eq: { kind: "refund_request", status: "open" } }),
+    db.list("member_requests", { eq: { member_id: id } }),
   ]);
   const bill = billing && !("error" in billing) ? billing : null;
   const billErr = billing && "error" in billing ? billing.error : null;
@@ -52,9 +56,16 @@ export default async function MemberDetail({ params, searchParams }: { params: P
   // ---------- actions (each re-checks the role, writes the audit log) ----------
   async function save(fd: FormData) {
     "use server";
-    await requireStaff("edit_members");
+    const staff = await requireStaff("edit_members");
     const v = formValues(fd, sections);
     if (!v.first_name || !v.email) redirect(`${back}?e=First+Name+and+Email+are+required`);
+    // Status and approvals go through their own approval screens; only managers can set them by hand.
+    if (!can(staff, "manage_staff")) {
+      const cur = (await db.get("members", id))!;
+      for (const k of ["membership_status", "access24_status", "access24_response_date", "cancel_effective_date", "cancel_reason"]) delete v[k];
+      // Front desk can record more hold tags going out, but not clear them (that unblocks a cancellation).
+      if (Number(v.hold_tags_out ?? 0) < Number(cur.hold_tags_out ?? 0)) delete v.hold_tags_out;
+    }
     try {
       await db.update("members", id, v);
     } catch (err) {
@@ -63,6 +74,29 @@ export default async function MemberDetail({ params, searchParams }: { params: P
     }
     // The data layer writes the audit entry (changed fields, before and after).
     redirect(`${back}?saved=1`);
+  }
+
+  async function logRequest(fd: FormData) {
+    "use server";
+    const staff = await requireStaff("create_records");
+    const type = String(fd.get("type")) as RequestType;
+    const details = type === "plan_change" ? { plan: String(fd.get("plan") ?? ""), addons: fd.getAll("addons").map(String) } : null;
+    try {
+      await createRequest({ memberId: id, type, reason: String(fd.get("reason") ?? "") || null, note: String(fd.get("note") ?? "").trim() || null, details, source: "staff", staffName: staff.name });
+    } catch (err) {
+      failTo(back, (err as Error).message);
+    }
+    redirect(`${back}?ok=${encodeURIComponent("Request logged. It's in the Requests queue for approval.")}`);
+  }
+
+  async function approveGroup() {
+    "use server";
+    const staff = await requireStaff("approve_requests");
+    const cur = await db.get("members", id);
+    if (cur?.membership_status !== PENDING_GROUP) failTo(back, "This member isn't waiting for group approval.");
+    await db.update("members", id, { membership_status: "Active" });
+    await audit(staff, { action: "member.approve_group", summary: `Approved ${fullName}'s group membership`, target_type: "member", target_id: id, member_id: id });
+    redirect(`${back}?ok=${encodeURIComponent("Group membership approved. The member is Active.")}`);
   }
 
   async function sendCardLink() {
@@ -89,7 +123,7 @@ export default async function MemberDetail({ params, searchParams }: { params: P
     const staff = await requireStaff("view_payments");
     const inv = String(fd.get("invoice"));
     try {
-      const res = await retryInvoice(inv, String(fd.get("idem")));
+      const res = await retryInvoice(inv, String(fd.get("idem")), customerId);
       await audit(staff, { action: "invoice.retry", summary: `Retried invoice: ${res.status === "paid" ? "paid" : res.status}`, target_type: "invoice", target_id: inv, member_id: id, amount: res.amount_paid / 100, stripe_id: inv });
     } catch (err) {
       await audit(staff, { action: "invoice.retry_failed", summary: `Retry failed: ${(err as Error).message}`, target_type: "invoice", target_id: inv, member_id: id, stripe_id: inv });
@@ -108,17 +142,19 @@ export default async function MemberDetail({ params, searchParams }: { params: P
     const idem = String(fd.get("idem"));
     if (!(amount > 0)) failTo(back, "Enter a refund amount.");
     if (reason === "other" && !note) failTo(back, "Add a note when the reason is Other.");
-    // Over this person's limit → a request for a manager instead of a refund.
-    if (staff.role !== "manager" && amount > staff.refund_limit) {
+    let already = 0;
+    try { already = (await invoiceRefundState(inv, customerId)).refunded; } catch (err) { failTo(back, (err as Error).message); }
+    // Over this person's limit (counting earlier refunds on the same payment) → a manager approves it.
+    if (staff.role !== "manager" && already + amount > staff.refund_limit) {
       await setInboxState(`refund:${inv}:${idem}`, {
         kind: "refund_request", status: "open",
         payload: { invoice: inv, amount, reason, note, member_id: id, member_name: fullName, requested_by: staff.id, requested_by_name: staff.name },
       });
-      await audit(staff, { action: "refund.requested", summary: `Asked a manager to refund ${money(amount)} (over limit ${money(staff.refund_limit)})`, target_type: "invoice", target_id: inv, member_id: id, amount, stripe_id: inv });
+      await audit(staff, { action: "refund.requested", summary: `Asked a manager to refund ${money(amount)} (${already ? `${money(already)} already refunded, ` : ""}limit ${money(staff.refund_limit)})`, target_type: "invoice", target_id: inv, member_id: id, amount, stripe_id: inv });
       redirect(`${back}?ok=${encodeURIComponent(`${money(amount)} is over your limit, so a manager has been asked to approve it.`)}`);
     }
     try {
-      const r = await refundInvoice(inv, amount, reason, note, idem);
+      const r = await refundInvoice(inv, amount, reason, note, idem, customerId);
       await audit(staff, { action: "refund", summary: `Refunded ${money(amount)} (${reason})${note ? `: ${note}` : ""}`, target_type: "invoice", target_id: inv, member_id: id, amount, stripe_id: r.id });
     } catch (err) {
       failTo(back, `Refund failed: ${(err as Error).message}`);
@@ -126,20 +162,23 @@ export default async function MemberDetail({ params, searchParams }: { params: P
     redirect(`${back}?ok=${encodeURIComponent(`Refunded ${money(amount)}.`)}`);
   }
 
-  async function decideRefund(fd: FormData) {
+  async function approveRefund(fd: FormData) { "use server"; await decideRefund("approve", fd); }
+  async function rejectRefund(fd: FormData) { "use server"; await decideRefund("reject", fd); }
+  async function decideRefund(op: "approve" | "reject", fd: FormData) {
     "use server";
     const staff = await requireStaff("manage_staff"); // managers only
     const key = String(fd.get("key"));
     const row = await db.findOne("inbox_state", { item_key: key });
     if (!row || row.status !== "open") failTo(back, "That request was already handled.");
     const p = row!.payload as Record<string, unknown>;
-    if (fd.get("op") === "reject") {
+    if (p.member_id !== id) failTo(back, "That request is for a different member.");
+    if (op === "reject") {
       await setInboxState(key, { status: "done", note: `Rejected by ${staff.name}` });
       await audit(staff, { action: "refund.rejected", summary: `Rejected ${p.requested_by_name}'s refund request for ${money(Number(p.amount))}`, target_type: "invoice", target_id: String(p.invoice), member_id: id, amount: Number(p.amount) });
       redirect(`${back}?ok=Refund+request+rejected.`);
     }
     try {
-      const r = await refundInvoice(String(p.invoice), Number(p.amount), String(p.reason), String(p.note ?? ""), key);
+      const r = await refundInvoice(String(p.invoice), Number(p.amount), String(p.reason), String(p.note ?? ""), key, customerId);
       await setInboxState(key, { status: "done", note: `Approved by ${staff.name}` });
       await audit(staff, { action: "refund", summary: `Approved and refunded ${money(Number(p.amount))} requested by ${p.requested_by_name} (${p.reason})`, target_type: "invoice", target_id: String(p.invoice), member_id: id, amount: Number(p.amount), stripe_id: r.id });
     } catch (err) {
@@ -176,16 +215,22 @@ export default async function MemberDetail({ params, searchParams }: { params: P
       {sp.ok && <p className="mb-4 rounded bg-emerald-50 p-3 text-emerald-800">{sp.ok}</p>}
       {sp.e && <p className="mb-4 rounded bg-red-50 p-3 text-red-800">{sp.e}</p>}
       {sp.converted && <p className="mb-4 rounded bg-sky-50 p-3 text-sky-800">Lead converted. Lead history has been carried over.</p>}
-      {sp.link && (
+      {safeMemberLink(sp.link) && (
         <div className="mb-4 rounded-lg border border-sky-200 bg-sky-50 p-4 text-sky-900">
           <p className="font-medium">{sp.linkFor === "card" ? "Card-update link ready" : "New payment link ready"}: send it to {String(m.email)}</p>
-          <CopyLink url={sp.link} email={String(m.email ?? "")} subject={sp.linkFor === "card" ? "Update your NextFab payment card" : "Finish your NextFab membership payment"} />
+          <CopyLink url={safeMemberLink(sp.link)!} email={String(m.email ?? "")} subject={sp.linkFor === "card" ? "Update your NextFab payment card" : "Finish your NextFab membership payment"} />
           <p className="mt-1 text-xs">{sp.linkFor === "card" ? "The link is valid for a short time. Stripe retries the open invoice once the card is updated." : "The member's earlier payment link no longer works."}</p>
         </div>
       )}
 
       {/* Problems first, each with the button that fixes it */}
       <div className="mb-6 space-y-3">
+        {m.membership_status === PENDING_GROUP && (
+          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-amber-900">
+            <p className="flex-1"><b>Waiting for group approval.</b> Check with {group ? String(group.name) : "the group"} that this person belongs before approving.</p>
+            {can(me, "approve_requests") && <form action={approveGroup}><ConfirmSubmit label="Approve group membership" tone="primary" confirm={`Make ${fullName} Active`} /></form>}
+          </div>
+        )}
         {bill?.failed && (
           <div className="flex flex-wrap items-center gap-3 rounded-lg border border-red-200 bg-red-50 p-4 text-red-900">
             <p className="flex-1"><b>Last payment failed</b> · {money(bill.failed.amount)} on {fmtDate(bill.failed.date)} · {bill.failed.attempts} attempt{bill.failed.attempts === 1 ? "" : "s"}</p>
@@ -213,10 +258,10 @@ export default async function MemberDetail({ params, searchParams }: { params: P
             <div key={r.id} className="flex flex-wrap items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-amber-900">
               <p className="flex-1"><b>Refund waiting for a manager</b> · {money(Number(p.amount))} · {String(p.reason)}{p.note ? `: ${p.note}` : ""} · asked by {String(p.requested_by_name)}</p>
               {can(me, "manage_staff") && (
-                <form action={decideRefund} className="flex gap-2">
+                <form action={rejectRefund} className="flex gap-2">
                   <input type="hidden" name="key" value={String(r.item_key)} />
-                  <button name="op" value="reject" className="rounded border border-amber-300 bg-white px-3 py-1.5 text-sm">Reject</button>
-                  <ConfirmSubmit label="Approve" confirm={`Refund ${money(Number(p.amount))} to ${fullName}`} />
+                  <button formAction={rejectRefund} className="rounded border border-amber-300 bg-white px-3 py-1.5 text-sm">Reject</button>
+                  <ConfirmSubmit formAction={approveRefund} label="Approve" confirm={`Refund ${money(Number(p.amount))} to ${fullName}`} />
                 </form>
               )}
             </div>
@@ -224,7 +269,7 @@ export default async function MemberDetail({ params, searchParams }: { params: P
         })}
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-[1fr_1fr_320px]">
+      <div className="grid gap-6 xl:grid-cols-[1fr_1fr_320px] [&>*]:min-w-0">
         <Card title="CRM record">
           <DL items={[
             ["Status", <Badge key="s" tone={statusTone(m.membership_status)}>{String(m.membership_status ?? "—")}</Badge>],
@@ -233,6 +278,8 @@ export default async function MemberDetail({ params, searchParams }: { params: P
             ["Group", group ? `${group.name}${group.is_subtenant ? " (subtenant)" : ""}` : null],
             ["24-hour access", m.access24_status as string],
             ["MMID / badge", [m.mmid, m.badge_number].filter(Boolean).join(" · ")],
+            ["Hold tags out", Number(m.hold_tags_out ?? 0) > 0 ? <span key="h" className="font-medium text-amber-700">{String(m.hold_tags_out)}</span> : "None"],
+            ["Cancellation", m.cancel_effective_date ? `Ends ${fmtDate(m.cancel_effective_date)}${m.cancel_reason ? ` · ${m.cancel_reason}` : ""}` : null],
             ["Lead source", m.lead_source as string],
             ["Owner", m.member_owner as string],
           ]} />
@@ -261,7 +308,7 @@ export default async function MemberDetail({ params, searchParams }: { params: P
 
         <div className="space-y-6">
           <Card title="Member photo">
-            {photo && !String(m.photo_path).endsWith(".pdf") ? <img src={photo} alt="" className="max-h-48 rounded" /> : <p className="text-gray-400">{photo ? <a href={photo} className="text-nf-blue underline">PDF</a> : "No photo"}</p>}
+            {photo && !String(m.photo_path).endsWith(".pdf") ? <img src={photo} alt={`Member photo of ${fullName}`} className="max-h-48 rounded" /> : <p className="text-gray-400">{photo ? <a href={photo} className="text-nf-blue underline">PDF</a> : "No photo"}</p>}
           </Card>
         </div>
       </div>
@@ -294,7 +341,7 @@ export default async function MemberDetail({ params, searchParams }: { params: P
         </section>
       )}
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-[2fr_1fr]">
+      <div className="mt-6 grid gap-6 xl:grid-cols-[2fr_1fr] [&>*]:min-w-0">
         <Card title="Timeline">
           <ol className="space-y-2 text-sm">
             {timeline.map((t, n) => (
@@ -304,6 +351,23 @@ export default async function MemberDetail({ params, searchParams }: { params: P
           </ol>
         </Card>
         <div className="space-y-6">
+          <Card title="Requests">
+            <ul className="mb-3 space-y-2 text-sm">
+              {requests.map((r) => (
+                <li key={r.id} className="flex justify-between gap-2">
+                  <Link className="text-nf-blue" href={`/admin/requests#r-${r.id}`}>{REQUEST_LABEL[r.type as RequestType]} · {fmtDate(r.created_at)}</Link>
+                  <Badge tone={r.status === "approved" ? "green" : r.status === "rejected" ? "gray" : "amber"}>{String(r.status).replace("_", " ")}</Badge>
+                </li>
+              ))}
+              {!requests.length && <li className="text-gray-400">None</li>}
+            </ul>
+            {can(me, "create_records") && (
+              <details>
+                <summary className="cursor-pointer text-sm text-nf-blue">Log a request from the member…</summary>
+                <div className="mt-3"><LogRequestForm action={logRequest} reasons={CANCEL_REASONS} plans={PLAN_CHOICES} addons={ADDON_CHOICES} inGroup={Boolean(m.group_id)} /></div>
+              </details>
+            )}
+          </Card>
           <Card title="Sign-ups">
             <ul className="space-y-2 text-sm">
               {signups.map((s) => <li key={s.id} className="flex justify-between gap-2"><Link className="text-nf-blue" href={`/admin/signups/${s.id}`}>{fmtDate(s.created_at)} · {String(s.type)}</Link><span>{money(Number(s.total ?? 0))} <Badge tone={statusTone(s.status)}>{String(s.status).replace("_", " ")}</Badge></span></li>)}

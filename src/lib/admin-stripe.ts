@@ -116,20 +116,35 @@ export async function customerBilling(customerId: string): Promise<Billing | nul
 }
 
 // ---------- actions ----------
-export async function retryInvoice(invoiceId: string, idem: string) {
-  return need().invoices.pay(invoiceId, {}, { idempotencyKey: `retry:${invoiceId}:${idem}` });
+const customerOf = (inv: Stripe.Invoice) => (typeof inv.customer === "string" ? inv.customer : inv.customer?.id);
+
+/** Charge an open invoice again. Only for the member whose page the button is on. */
+export async function retryInvoice(invoiceId: string, idem: string, expectedCustomer: string) {
+  const s = need();
+  const inv = await s.invoices.retrieve(invoiceId);
+  if (customerOf(inv) !== expectedCustomer) throw new Error("That invoice doesn't belong to this member.");
+  return s.invoices.pay(invoiceId, {}, { idempotencyKey: `retry:${invoiceId}:${idem}` });
+}
+
+/** What's been paid and refunded on an invoice, after checking it's this member's. */
+export async function invoiceRefundState(invoiceId: string, expectedCustomer: string) {
+  const s = need();
+  const inv = await s.invoices.retrieve(invoiceId, { expand: ["payments"] });
+  if (customerOf(inv) !== expectedCustomer) throw new Error("That invoice doesn't belong to this member.");
+  const pi = piOf(inv);
+  if (!pi) throw new Error("This invoice has no card payment to refund.");
+  const charges = (await s.charges.list({ payment_intent: pi, limit: 10 })).data.filter((c) => c.status === "succeeded");
+  const paid = charges.reduce((a, c) => a + c.amount, 0) / 100;
+  const refunded = charges.reduce((a, c) => a + c.amount_refunded, 0) / 100;
+  return { pi, paid, refunded, left: Math.round((paid - refunded) * 100) / 100 };
 }
 
 /** Refund part or all of an invoice's payment. Amount in dollars. */
-export async function refundInvoice(invoiceId: string, amount: number, reason: string, note: string, idem: string) {
+export async function refundInvoice(invoiceId: string, amount: number, reason: string, note: string, idem: string, expectedCustomer: string) {
   const s = need();
-  const inv = await s.invoices.retrieve(invoiceId, { expand: ["payments"] });
-  const pi = piOf(inv);
-  if (!pi) throw new Error("This invoice has no card payment to refund.");
-  const charges = await s.charges.list({ payment_intent: pi, limit: 5 });
-  const paid = charges.data.reduce((a, c) => a + c.amount - c.amount_refunded, 0);
+  const { pi, left } = await invoiceRefundState(invoiceId, expectedCustomer);
   if (cents(amount) <= 0) throw new Error("Enter an amount above $0.");
-  if (cents(amount) > paid) throw new Error(`Only $${(paid / 100).toFixed(2)} of this payment is left to refund.`);
+  if (cents(amount) > cents(left)) throw new Error(`Only $${left.toFixed(2)} of this payment is left to refund.`);
   const stripeReason = reason === "duplicate" ? "duplicate" : reason === "fraud" ? "fraudulent" : "requested_by_customer";
   return s.refunds.create(
     { payment_intent: pi, amount: cents(amount), reason: stripeReason, metadata: { nf_reason: reason, nf_note: note.slice(0, 450), invoice: invoiceId } },
@@ -234,7 +249,9 @@ export async function createCoupon(c: NewCoupon, idem: string) {
   if (existing.data[0]) throw new Error(`${code} already exists.`);
   const prices = await catalogPrices();
   const products = [...new Set(c.appliesTo.map((k) => prices.get(k)).filter(Boolean).map((p) => productId(p!)))];
-  const expiresAt = c.expires ? Math.floor(new Date(`${c.expires}T23:59:59`).getTime() / 1000) : undefined;
+  const expiresAt = c.expires ? endOfDayPhiladelphia(c.expires) : undefined;
+  if (expiresAt !== undefined && (Number.isNaN(expiresAt) || expiresAt <= Date.now() / 1000)) throw new Error("The expiry date has to be in the future.");
+  if (c.maxUses !== undefined && !(c.maxUses >= 1)) throw new Error("Max uses has to be 1 or more.");
   const coupon = await s.coupons.create(
     {
       name: c.name.trim() || code,
@@ -242,19 +259,36 @@ export async function createCoupon(c: NewCoupon, idem: string) {
       ...(c.duration === "repeating" && { duration_in_months: c.months }),
       ...(c.kind === "amount" ? { amount_off: cents(c.value), currency: "usd" } : { percent_off: c.value }),
       ...(products.length && { applies_to: { products } }),
+      // Limits on the coupon too, so they hold even if someone gets hold of the coupon ID.
+      ...(expiresAt && { redeem_by: expiresAt }),
+      ...(c.maxUses && { max_redemptions: c.maxUses }),
       metadata: { nf_code: code },
     },
     { idempotencyKey: `coupon:${code}:${idem}` },
   );
-  const promo = await s.promotionCodes.create(
-    {
-      promotion: { type: "coupon", coupon: coupon.id }, code,
-      ...(expiresAt && { expires_at: expiresAt }),
-      ...(c.maxUses && { max_redemptions: c.maxUses }),
-    },
-    { idempotencyKey: `promo:${code}:${idem}` },
-  );
-  return { coupon, promo };
+  try {
+    const promo = await s.promotionCodes.create(
+      {
+        promotion: { type: "coupon", coupon: coupon.id }, code,
+        ...(expiresAt && { expires_at: expiresAt }),
+        ...(c.maxUses && { max_redemptions: c.maxUses }),
+      },
+      { idempotencyKey: `promo:${code}:${idem}` },
+    );
+    return { coupon, promo };
+  } catch (err) {
+    await s.coupons.del(coupon.id).catch(() => null); // don't leave a coupon with no code and no limits behind
+    throw err;
+  }
+}
+
+/** 23:59:59 on that date in Philadelphia, as a Unix timestamp (works across daylight saving). */
+function endOfDayPhiladelphia(date: string) {
+  const guess = new Date(`${date}T23:59:59Z`);
+  const off = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", timeZoneName: "shortOffset" })
+    .formatToParts(guess).find((p) => p.type === "timeZoneName")?.value ?? "GMT-5";
+  const hours = Number(off.replace("GMT", "") || 0);
+  return Math.floor(guess.getTime() / 1000) - hours * 3600;
 }
 
 export async function setPromoActive(promoId: string, active: boolean) {
@@ -289,3 +323,30 @@ export async function memberByCustomer(customerId: string | null | undefined): P
 
 export const stripeDashboardUrl = (path: string) =>
   `https://dashboard.stripe.com/${stripeMode === "live" ? "" : "test/"}${path}`;
+
+/** Adds 24-hour access to the member's subscription (monthly, or 6-monthly on the Six-Month Bundle). */
+export async function addAccess24Billing(customerId: string | null | undefined, idem: string) {
+  const s = need();
+  if (!customerId?.startsWith("cus_")) throw new Error("No Stripe customer for this member.");
+  const subs = await s.subscriptions.list({ customer: customerId, status: "all", limit: 5 });
+  const sub = subs.data.find((x) => ["active", "trialing", "past_due"].includes(x.status));
+  if (!sub) throw new Error("No active subscription to add 24-hour access to.");
+  const keys = sub.items.data.map((i) => i.price.lookup_key?.slice(3) ?? "");
+  if (keys.some((k) => k.startsWith("addon_access24"))) return { added: false, summary: "24-hour access was already on the subscription" };
+  const key = keys.includes("plan_six_month") ? "addon_access24_6mo" : "addon_access24";
+  const price = (await catalogPrices()).get(key);
+  if (!price) throw new Error(`Price ${key} isn't in the Stripe catalog. Run scripts/stripe-seed.mjs.`);
+  await s.subscriptions.update(sub.id, { items: [{ price: price.id }], proration_behavior: "create_prorations" }, { idempotencyKey: `access24:${sub.id}:${idem}` });
+  return { added: true, summary: `Added 24-hour access ($${(price.unit_amount ?? 0) / 100} per ${key.endsWith("6mo") ? "6 months" : "month"}) to the subscription, prorated` };
+}
+
+/** Only Stripe-hosted payment links are ever shown to staff as "send this to the member". */
+export function safeMemberLink(url: string | undefined | null) {
+  if (!url) return null;
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && ["checkout.stripe.com", "billing.stripe.com"].includes(u.hostname) ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}

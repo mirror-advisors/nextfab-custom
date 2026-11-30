@@ -21,7 +21,8 @@ export type Table =
   | "access24_safety_calls"
   | "staff"
   | "audit_log"
-  | "inbox_state";
+  | "inbox_state"
+  | "member_requests";
 
 type ListOpts = { eq?: Record<string, unknown>; order?: string; ascending?: boolean; limit?: number };
 

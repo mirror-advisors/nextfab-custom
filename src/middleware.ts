@@ -6,7 +6,8 @@ import { NextResponse, type NextRequest } from "next/server";
 const enc = new TextEncoder();
 let keyPromise: Promise<CryptoKey> | null = null;
 function key() {
-  const secret = process.env.ADMIN_SECRET || process.env.ADMIN_PASSWORD || "nextfab-dev-secret";
+  const secret = process.env.ADMIN_SECRET || (process.env.NODE_ENV === "production" ? "" : process.env.ADMIN_PASSWORD || "nextfab-dev-secret");
+  if (!secret) throw new Error("ADMIN_SECRET is required in production");
   keyPromise ??= crypto.subtle.importKey("raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
   return keyPromise;
 }
@@ -16,8 +17,10 @@ const b64url = (buf: ArrayBuffer) =>
 async function valid(cookie: string | undefined) {
   if (!cookie) return false;
   const [id, exp, sig] = cookie.split(".");
-  if (!id || !exp || !sig || Number(exp) < Date.now()) return false;
-  const want = b64url(await crypto.subtle.sign("HMAC", await key(), enc.encode(`${id}.${exp}`)));
+  const expMs = Number(exp);
+  if (!id || !sig || !Number.isFinite(expMs) || expMs < Date.now() || expMs > Date.now() + 12 * 3600_000 + 60_000) return false;
+  let want: string;
+  try { want = b64url(await crypto.subtle.sign("HMAC", await key(), enc.encode(`${id}.${exp}`))); } catch { return false; }
   if (want.length !== sig.length) return false;
   let diff = 0;
   for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ sig.charCodeAt(i);

@@ -11,7 +11,7 @@ export default async function Group() {
         <p className="text-sm text-[#5b6b73]">Group</p>
         <h1 className="font-display text-3xl font-semibold uppercase tracking-wide text-nf-navy">{me.groupName}</h1>
       </div>
-      <Panel title={`Members (${me.roster.length})`} action={<span className="nf-btn text-sm">Copy invite link</span>}>
+      <Panel title={`Members (${me.roster.length})`} action={<a href="/join/membership-sign-up?type=group" className="nf-btn text-sm">Invite link</a>}>
         <ul className="divide-y divide-[#eef2f4]">
           {me.roster.map((r) => (
             <li key={r.name} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">

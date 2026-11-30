@@ -5,7 +5,7 @@
 import { db, type Row } from "./store";
 import { failedInvoices, memberByCustomer } from "./admin-stripe";
 
-export type InboxKind = "payment_failed" | "unpaid_signup" | "signup_error" | "access24" | "refund_request";
+export type InboxKind = "payment_failed" | "unpaid_signup" | "signup_error" | "access24" | "refund_request" | "member_request" | "group_approval";
 
 export const KIND_LABEL: Record<InboxKind, string> = {
   payment_failed: "Payment failed",
@@ -13,6 +13,8 @@ export const KIND_LABEL: Record<InboxKind, string> = {
   signup_error: "Sign-up error",
   access24: "24-hour request",
   refund_request: "Refund approval",
+  member_request: "Member request",
+  group_approval: "Group approval",
 };
 
 export type InboxItem = {
@@ -34,11 +36,12 @@ const UNPAID_AFTER_MIN = 30;
 const name = (r: Row | null | undefined) => (r ? `${r.first_name ?? ""} ${r.last_name ?? ""}`.trim() || String(r.email ?? "") : "Unknown");
 
 export async function inboxItems(): Promise<InboxItem[]> {
-  const [signups, access24, state, invoices] = await Promise.all([
+  const [signups, access24, state, invoices, requests] = await Promise.all([
     db.list("signups", { limit: 300 }),
     db.list("access24_requests", { eq: { status: "Requested" } }),
     db.list("inbox_state", { limit: 500 }),
     failedInvoices().catch(() => []),
+    db.list("member_requests", { eq: { status: "open" } }),
   ]);
   const items: Omit<InboxItem, "owner" | "status">[] = [];
   const cutoff = Date.now() - UNPAID_AFTER_MIN * 60_000;
@@ -77,6 +80,24 @@ export async function inboxItems(): Promise<InboxItem[]> {
     items.push({
       key: `access24:${r.id}`, kind: "access24", title: "New 24-hour access request", detail: "Needs a safety call",
       memberId: m?.id ?? null, memberName: name(m), amount: null, since: String(r.created_at), href: `/admin/access24/${r.id}`,
+    });
+  }
+
+  for (const m of await db.list("members", { eq: { membership_status: "Pending Approval" } })) {
+    const g = m.group_id ? await db.get("groups", String(m.group_id)) : null;
+    items.push({
+      key: `group:${m.id}`, kind: "group_approval", title: "Joined a group: confirm they belong", detail: g ? String(g.name) : "Group",
+      memberId: m.id, memberName: name(m), amount: null, since: String(m.updated_at ?? m.created_at), href: `/admin/members/${m.id}`,
+    });
+  }
+
+  for (const r of requests) {
+    const m = await db.get("members", String(r.member_id));
+    const LABEL: Record<string, string> = { cancel: "Wants to cancel", plan_change: "Wants to change plan", group_remove: "Leaving their group", other: "Has a request" };
+    items.push({
+      key: `request:${r.id}`, kind: "member_request", title: LABEL[String(r.type)] ?? "Has a request",
+      detail: [r.reason, r.note].filter(Boolean).join(" · ") || `From the ${r.source === "staff" ? "front desk" : "member portal"}`,
+      memberId: m?.id ?? null, memberName: name(m), amount: null, since: String(r.created_at), href: `/admin/requests#r-${r.id}`,
     });
   }
 

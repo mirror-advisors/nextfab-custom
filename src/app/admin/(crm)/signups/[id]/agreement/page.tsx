@@ -28,7 +28,7 @@ export default async function Agreement({ params }: { params: Promise<{ id: stri
       <p>Sub Total {money(Number(s.subtotal))} · Coupon {money(Number(s.coupon_discount ?? 0))} · <b>Total {money(Number(s.total))}{s.interval && s.interval !== "one-time" ? ` / ${s.interval}` : ""}</b></p>
       <h2 className="mt-4 font-semibold uppercase tracking-wider text-gray-500">Signature</h2>
             {sig && <img src={sig} alt="signature" className="h-28 border-b" />}
-      <p className="text-gray-500">Signed electronically {fmtDateTime(s.signed_at)} from IP {String(s.signer_ip ?? "unknown")}</p>
+      <p className="text-gray-500">Signed electronically {fmtDateTime(s.signed_at, true)} from IP {String(s.signer_ip ?? "unknown")}</p>
     </article>
   );
 }

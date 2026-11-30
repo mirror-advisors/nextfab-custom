@@ -44,7 +44,7 @@ export default async function Payments() {
         </Table>
       </div>
 
-      <div className="grid gap-8 xl:grid-cols-2">
+      <div className="grid gap-8 xl:grid-cols-2 [&>*]:min-w-0">
         <div>
           <h2 className="mb-3 font-semibold">Recent payments</h2>
           <Table head={["Member", "Amount", "When"]} empty={!paid.length}>

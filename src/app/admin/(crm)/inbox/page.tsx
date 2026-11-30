@@ -7,7 +7,7 @@ import { money } from "@/lib/pricing";
 import { Badge, PageHead } from "@/components/admin/ui";
 
 const TONE: Record<InboxKind, "red" | "amber" | "blue" | "gray"> = {
-  payment_failed: "red", signup_error: "red", unpaid_signup: "amber", refund_request: "amber", access24: "blue",
+  payment_failed: "red", signup_error: "red", unpaid_signup: "amber", refund_request: "amber", access24: "blue", member_request: "blue", group_approval: "amber",
 };
 
 function age(iso: string) {
@@ -24,19 +24,25 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
   const visible = all.filter((i) => (show === "all" ? true : i.status === "open"));
   const kinds = Object.keys(KIND_LABEL) as InboxKind[];
   const list = tab && kinds.includes(tab as InboxKind) ? visible.filter((i) => i.kind === tab) : visible;
-  const back = `/admin/inbox${tab ? `?tab=${tab}` : ""}`;
+  const back = `/admin/inbox${tab && /^[a-z_]+$/.test(tab) ? `?tab=${tab}` : ""}`;
 
-  async function act(fd: FormData) {
+  async function take(fd: FormData) { "use server"; await act("mine", fd); }
+  async function snooze(fd: FormData) { "use server"; await act("snooze", fd); }
+  async function close(fd: FormData) { "use server"; await act("done", fd); }
+  async function reopen(fd: FormData) { "use server"; await act("reopen", fd); }
+  async function act(op: "mine" | "snooze" | "done" | "reopen", fd: FormData) {
     "use server";
     const staff = await requireStaff("inbox");
     const key = String(fd.get("key"));
-    const op = String(fd.get("op"));
+    // Refund requests are decided by a manager on the member's page, never closed or reopened here.
+    if (key.startsWith("refund:")) redirect("/admin/inbox?e=refund");
     if (op === "mine") await setInboxState(key, { owner_staff_id: staff.id, owner_name: staff.name });
     if (op === "snooze") await setInboxState(key, { status: "snoozed", snoozed_until: new Date(Date.now() + 86400000).toISOString() });
     if (op === "done") await setInboxState(key, { status: "done" });
     if (op === "reopen") await setInboxState(key, { status: "open", snoozed_until: null });
     await audit(staff, { action: `inbox.${op}`, summary: `${op === "mine" ? "Took" : op === "done" ? "Closed" : op === "snooze" ? "Snoozed" : "Reopened"} inbox item ${key}`, target_type: "inbox", target_id: key });
-    redirect(String(fd.get("back") || "/admin/inbox"));
+    const to = String(fd.get("back") || "");
+    redirect(/^\/admin\/inbox(\?tab=[a-z_]+)?$/.test(to) ? to : "/admin/inbox");
   }
 
   return (
@@ -69,17 +75,17 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
               <span className="w-32 truncate text-xs text-gray-500">{i.owner ? `Owner: ${i.owner}` : "No owner"}{i.status !== "open" ? ` · ${i.status}` : ""}</span>
               <div className="flex items-center gap-2">
                 <Link href={i.href} className="rounded bg-nf-navy px-3 py-1.5 text-sm text-white">Open</Link>
-                <form action={act} className="flex gap-1">
+                <form action={take} className="flex gap-1">
                   <input type="hidden" name="key" value={i.key} />
                   <input type="hidden" name="back" value={back} />
                   {i.status === "open" ? (
                     <>
-                      {i.owner !== me.name && <button name="op" value="mine" className="rounded border border-gray-300 px-2 py-1.5 text-xs">Take it</button>}
-                      <button name="op" value="snooze" className="rounded border border-gray-300 px-2 py-1.5 text-xs">Snooze 1 day</button>
-                      {i.kind !== "refund_request" && <button name="op" value="done" className="rounded border border-gray-300 px-2 py-1.5 text-xs">Done</button>}
+                      {i.owner !== me.name && <button formAction={take} className="rounded border border-gray-300 px-2 py-1.5 text-xs">Take it</button>}
+                      <button formAction={snooze} className="rounded border border-gray-300 px-2 py-1.5 text-xs">Snooze 1 day</button>
+                      {!["refund_request", "member_request", "group_approval"].includes(i.kind) && <button formAction={close} className="rounded border border-gray-300 px-2 py-1.5 text-xs">Done</button>}
                     </>
                   ) : (
-                    <button name="op" value="reopen" className="rounded border border-gray-300 px-2 py-1.5 text-xs">Reopen</button>
+                    <button formAction={reopen} className="rounded border border-gray-300 px-2 py-1.5 text-xs">Reopen</button>
                   )}
                 </form>
               </div>

@@ -10,13 +10,15 @@ export const dynamic = "force-dynamic";
 // Stand-in for Stripe Checkout while STRIPE_SECRET_KEY isn't set.
 export default async function MockCheckout({ params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
-  if (stripe) notFound();
+  // The demo checkout marks people paid without money: never in production.
+  if (stripe || process.env.NODE_ENV === "production") notFound();
   const s = await db.findOne("signups", { resume_token: token });
   if (!s) notFound();
   if (s.status === "paid") redirect(`/join/thank-you?t=${token}`);
 
   async function pay() {
     "use server";
+    if (stripe || process.env.NODE_ENV === "production") return;
     const row = await db.findOne("signups", { resume_token: token });
     if (row) await markPaid(row.id);
     redirect(`/join/thank-you?t=${token}`);

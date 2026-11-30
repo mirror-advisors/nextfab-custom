@@ -1,11 +1,13 @@
 import { redirect } from "next/navigation";
-import { login } from "@/lib/auth";
+import { headers } from "next/headers";
+import { demoLoginAllowed, login } from "@/lib/auth";
 import { Logo } from "@/components/SiteHeader";
 
 export const metadata = { title: "NextFab Staff Login" };
 
 const ERR: Record<string, string> = {
   bad: "Email or password is wrong.",
+  slow: "Too many tries. Wait 15 minutes and try again.",
   inactive: "This staff account is switched off. Ask a manager.",
 };
 
@@ -14,7 +16,8 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
   async function act(fd: FormData) {
     "use server";
     const em = String(fd.get("email") ?? "");
-    const res = await login(em, String(fd.get("password") ?? ""));
+    const ip = (await headers()).get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+    const res = await login(em, String(fd.get("password") ?? ""), ip);
     const dest = String(fd.get("next") || "/admin");
     if (res !== "ok") redirect(`/admin/login?e=${res}&email=${encodeURIComponent(em)}&next=${encodeURIComponent(dest)}`);
     redirect(dest.startsWith("/admin") && !dest.startsWith("/admin/login") ? dest : "/admin");
@@ -35,16 +38,16 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
         </div>
         {e && <p className="nf-err">{ERR[e] ?? ERR.bad}</p>}
         <button className="nf-btn w-full py-2.5">Sign in</button>
-        <div className="rounded bg-gray-50 p-3 text-xs text-gray-600">
+        {demoLoginAllowed() && <div className="rounded bg-gray-50 p-3 text-xs text-gray-600">
           <p className="font-medium">Prototype sign-in</p>
-          <p className="mt-1">Use a demo account with the staff password (ADMIN_PASSWORD, default &quot;nextfab&quot;). Production uses Google sign-in instead.</p>
+          <p className="mt-1">On this development machine, demo accounts without their own password accept the shared ADMIN_PASSWORD (default &quot;nextfab&quot;). This box never shows in production.</p>
           <ul className="mt-2 space-y-0.5 font-mono text-[11px]">
             <li>manager@nextfab.test</li>
             <li>memberservices@nextfab.test</li>
             <li>frontdesk@nextfab.test</li>
             <li>it@nextfab.test · readonly@nextfab.test</li>
           </ul>
-        </div>
+        </div>}
       </form>
     </main>
   );

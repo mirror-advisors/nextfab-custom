@@ -8,6 +8,7 @@ import { Logo } from "@/components/SiteHeader";
 import AdminNav, { type NavItem } from "@/components/admin/AdminNav";
 
 export const dynamic = "force-dynamic";
+export const metadata = { title: "Staff console | NextFab", robots: { index: false, follow: false } };
 
 const NAV: [string, string, Perm | null][] = [
   ["Needs attention", "/admin/inbox", "inbox"],
@@ -15,11 +16,13 @@ const NAV: [string, string, Perm | null][] = [
   ["Members", "/admin/members", "view_members"],
   ["Sign-ups", "/admin/signups", "view_members"],
   ["Payments", "/admin/payments", "view_payments"],
+  ["Requests", "/admin/requests", "approve_requests"],
   ["Coupons", "/admin/coupons", "coupons"],
   ["Leads", "/admin/leads", "view_members"],
   ["Groups", "/admin/groups", "view_members"],
   ["24-Hour Access", "/admin/access24", "view_members"],
   ["Maker Series", "/admin/courses", "view_members"],
+  ["Reports", "/admin/reports", "reports"],
   ["Staff & audit log", "/admin/staff", "manage_staff"],
 ];
 
@@ -47,11 +50,18 @@ export default async function CrmLayout({ children }: { children: React.ReactNod
         </div>
       </aside>
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-3 bg-nf-navy px-4 py-3 text-white md:hidden"><Logo className="h-5" /><AdminNav items={items} mobile /></div>
+        <div className="bg-nf-navy px-4 py-3 text-white md:hidden">
+          <div className="mb-2 flex items-center gap-3">
+            <Logo className="h-5" />
+            <span className="ml-auto truncate text-xs text-white/70">{me.name} · {ROLES[me.role]}</span>
+            <form action={signOut}><button className="rounded border border-white/30 px-2 py-1 text-xs">Sign out</button></form>
+          </div>
+          <AdminNav items={items} mobile />
+        </div>
         <div className="sticky top-0 z-30 flex items-center gap-3 border-b border-gray-200 bg-white/95 px-4 py-2.5 backdrop-blur sm:px-8 print:hidden">
           {can(me, "view_members") && (
             <form action="/admin/members" className="flex-1">
-              <input name="q" type="search" placeholder="Search members: name, email, phone, member #" className="nf-input !py-1.5 max-w-xl" />
+              <input name="q" type="search" aria-label="Search members" placeholder="Search members: name, email, phone, member #" className="nf-input !py-1.5 max-w-xl" />
             </form>
           )}
           <span

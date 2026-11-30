@@ -92,6 +92,15 @@ export function memberSections(groups: { id: string; name: string }[]): SectionD
       ],
     },
     {
+      title: "Storage & Cancellation",
+      note: "Hold tags out blocks a cancellation until they're returned. Stand-in until we confirm with Ross where storage is tracked.",
+      fields: [
+        { name: "hold_tags_out", label: "Hold tags out", type: "number" },
+        { name: "cancel_effective_date", label: "Cancellation effective", type: "date" },
+        { name: "cancel_reason", label: "Cancellation reason" },
+      ],
+    },
+    {
       title: "Business Information",
       fields: [
         { name: "business_name", label: "Business Name" },

@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { db, normEmail, DuplicateError } from "@/lib/store";
-import { requireStaff, ROLES, type Role } from "@/lib/auth";
+import { hashPassword, requireStaff, ROLES, type Role } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { money } from "@/lib/pricing";
 import { Badge, PageHead, Table, fmtDateTime } from "@/components/admin/ui";
@@ -47,6 +47,23 @@ export default async function StaffPage({ searchParams }: { searchParams: Promis
     redirect(`/admin/staff?ok=${encodeURIComponent(`${before!.name} updated.`)}`);
   }
 
+  async function setPassword(fd: FormData) {
+    "use server";
+    const admin = await requireStaff("manage_staff");
+    const id = String(fd.get("id"));
+    const pw = String(fd.get("password") ?? "");
+    if (pw.length < 12) redirect("/admin/staff?e=Passwords+need+at+least+12+characters");
+    const target = await db.get("staff", id);
+    if (!target) redirect("/admin/staff?e=Not+found");
+    try {
+      await db.update("staff", id, { password_hash: hashPassword(pw) });
+    } catch {
+      redirect("/admin/staff?e=" + encodeURIComponent("Couldn't save the password. Run supabase/migrations/0005_qa_hardening.sql first."));
+    }
+    await audit(admin, { action: "staff.set_password", summary: `Set a new password for ${target!.name}`, target_type: "staff", target_id: id });
+    redirect(`/admin/staff?ok=${encodeURIComponent(`Password set for ${target!.name}.`)}`);
+  }
+
   let log = tab === "audit" ? await db.list("audit_log", { limit: 300 }) : [];
   if (q) log = log.filter((a) => `${a.staff_name} ${a.action} ${a.summary} ${a.target_id ?? ""}`.toLowerCase().includes(q.toLowerCase()));
   const members = tab === "audit" ? Object.fromEntries((await db.list("members")).map((m) => [m.id, `${m.first_name} ${m.last_name ?? ""}`])) : {};
@@ -87,11 +104,17 @@ export default async function StaffPage({ searchParams }: { searchParams: Promis
                 <td className="px-4 py-3" colSpan={5}>
                   <form action={update} className="flex flex-wrap items-center gap-3">
                     <input type="hidden" name="id" value={s.id} />
-                    <select name="role" defaultValue={String(s.role)} className="nf-input !w-40 !py-1 text-sm">{ROLE_KEYS.map((r) => <option key={r} value={r}>{ROLES[r]}</option>)}</select>
+                    <select name="role" aria-label={`Role for ${s.name}`} defaultValue={String(s.role)} className="nf-input !w-40 !py-1 text-sm">{ROLE_KEYS.map((r) => <option key={r} value={r}>{ROLES[r]}</option>)}</select>
                     <label className="text-xs text-gray-500">$ <input name="refund_limit" type="number" min="0" step="1" defaultValue={Number(s.refund_limit ?? 0)} className="nf-input !inline !w-24 !py-1 text-sm" /></label>
                     <label className="flex items-center gap-1 text-xs"><input type="checkbox" name="active" defaultChecked={s.active !== false} /> Active</label>
                     <span className="w-28 text-xs text-gray-500">{s.last_sign_in_at ? fmtDateTime(s.last_sign_in_at) : "Never"}</span>
                     <button className="rounded border border-gray-300 bg-white px-2.5 py-1 text-xs">Save</button>
+                  </form>
+                  <form action={setPassword} className="mt-2 flex flex-wrap items-center gap-2">
+                    <input type="hidden" name="id" value={s.id} />
+                    <input name="password" type="password" minLength={12} autoComplete="new-password" aria-label={`New password for ${s.name}`} placeholder={s.password_hash ? "Change password" : "Set a password (12+ characters)"} className="nf-input !w-56 !py-1 text-sm" />
+                    <button className="rounded border border-gray-300 bg-white px-2.5 py-1 text-xs">Set password</button>
+                    {!s.password_hash && <span className="text-xs text-amber-700">No password yet</span>}
                   </form>
                 </td>
               </tr>

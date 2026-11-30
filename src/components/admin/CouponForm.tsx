@@ -12,17 +12,18 @@ function Submit() {
 // New coupon form with a live preview of what a Month-to-Month member would pay.
 export default function CouponForm({ action, products, idem }: { action: (fd: FormData) => void; products: { key: string; name: string }[]; idem: string }) {
   const [kind, setKind] = useState<"amount" | "percent">("amount");
-  const [value, setValue] = useState(25);
+  const [value, setValue] = useState("25");
   const [duration, setDuration] = useState<"once" | "repeating" | "forever">("once");
-  const [months, setMonths] = useState(3);
+  const [months, setMonths] = useState("3");
 
   const base = 149;
-  const off = kind === "percent" ? Math.round(base * Math.min(value, 100)) / 100 : Math.min(base, value || 0);
+  const num = Number(value) || 0;
+  const off = kind === "percent" ? Math.round(base * Math.min(num, 100)) / 100 : Math.min(base, num);
   const today = base - off;
   const later = duration === "once" ? base : today;
   const preview =
     duration === "repeating"
-      ? `${money(today)} a month for the first ${months} months, then ${money(base)}`
+      ? `${money(today)} a month for the first ${Number(months) || 1} months, then ${money(base)}`
       : `${money(today)} today, then ${money(later)} a month`;
 
   return (
@@ -41,7 +42,7 @@ export default function CouponForm({ action, products, idem }: { action: (fd: Fo
           </select>
         </label>
         <label className="flex-1"><span className="nf-label">{kind === "percent" ? "Percent" : "Dollars"}</span>
-          <input name="value" type="number" min="1" max={kind === "percent" ? 100 : undefined} step="1" required value={value} onChange={(e) => setValue(Number(e.target.value))} className="nf-input" />
+          <input name="value" type="number" min="1" max={kind === "percent" ? 100 : undefined} step="1" required value={value} onChange={(e) => setValue(e.target.value)} className="nf-input" />
         </label>
       </div>
       <div className="flex gap-2">
@@ -52,7 +53,7 @@ export default function CouponForm({ action, products, idem }: { action: (fd: Fo
         </label>
         {duration === "repeating" && (
           <label className="w-24"><span className="nf-label">Months</span>
-            <input name="months" type="number" min="1" max="36" value={months} onChange={(e) => setMonths(Number(e.target.value))} className="nf-input" />
+            <input name="months" type="number" min="1" max="36" value={months} onChange={(e) => setMonths(e.target.value)} className="nf-input" />
           </label>
         )}
       </div>

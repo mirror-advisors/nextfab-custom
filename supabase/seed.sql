@@ -11,3 +11,13 @@ insert into courses (name, level, start_date, end_date, slug, description) value
 on conflict do nothing;
 
 insert into coupons (code, amount_off, percent_off) values ('WELCOME25', 25, null), ('MAKER10', null, 10) on conflict do nothing;
+
+-- Demo staff, one per role (development only). They sign in with the shared ADMIN_PASSWORD
+-- only when NODE_ENV is not production; real staff get their own password on the Staff page.
+insert into staff (email, name, role, refund_limit) values
+  ('manager@nextfab.test', 'Demo Manager', 'manager', 100000),
+  ('memberservices@nextfab.test', 'Demo Member Services', 'member_services', 150),
+  ('frontdesk@nextfab.test', 'Demo Front Desk', 'front_desk', 0),
+  ('it@nextfab.test', 'Demo IT', 'it', 0),
+  ('readonly@nextfab.test', 'Demo Read-only', 'read_only', 0)
+on conflict (email) do nothing;

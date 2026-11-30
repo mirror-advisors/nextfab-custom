@@ -5,10 +5,18 @@ import { money, PLANS, type PlanId } from "@/lib/pricing";
 import { markPaid, runIntegration } from "@/lib/integration";
 import { can, requireStaff } from "@/lib/auth";
 import { audit } from "@/lib/audit";
-import { freshPaymentLink } from "@/lib/admin-stripe";
+import { freshPaymentLink, safeMemberLink } from "@/lib/admin-stripe";
+import { stripe } from "@/lib/integration";
 import ConfirmSubmit from "@/components/admin/ConfirmSubmit";
 import CopyLink from "@/components/admin/CopyLink";
 import { Badge, Card, DL, PageHead, fmtDate, fmtDateTime, statusTone } from "@/components/admin/ui";
+
+// "@handle" → Instagram; bare domains get https://; anything else that isn't http(s) is not linked.
+function proofHref(v: string) {
+  if (/^@[\w.]+$/.test(v)) return `https://instagram.com/${v.slice(1)}`;
+  if (/^https?:\/\//i.test(v)) return v;
+  return `https://${v.replace(/^[a-z]+:/i, "")}`;
+}
 
 export default async function SignupDetail({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ link?: string; e?: string }> }) {
   const me = await requireStaff("view_members");
@@ -32,7 +40,17 @@ export default async function SignupDetail({ params, searchParams }: { params: P
   }
   async function paid() {
     "use server";
-    const staff = await requireStaff("view_payments");
+    // Managers only: this marks money as received without Stripe.
+    const staff = await requireStaff("manage_staff");
+    const cur = await db.get("signups", id);
+    if (!cur || cur.status !== "pending_payment") redirect(`/admin/signups/${id}?e=${encodeURIComponent("Only a sign-up waiting for payment can be marked paid.")}`);
+    // Close the online payment page so the member can't also pay there.
+    const sid = String(cur!.stripe_session_id ?? "");
+    if (stripe && sid.startsWith("cs_")) {
+      const sess = await stripe.checkout.sessions.retrieve(sid).catch(() => null);
+      if (sess?.status === "complete") redirect(`/admin/signups/${id}?e=${encodeURIComponent("Stripe already has a payment for this sign-up. Refresh the page.")}`);
+      if (sess?.status === "open") await stripe.checkout.sessions.expire(sid).catch(() => null);
+    }
     await markPaid(id);
     await audit(staff, { action: "signup.mark_paid", summary: `Marked ${who}'s sign-up as paid by hand (payment taken outside Stripe Checkout)`, target_type: "signup", target_id: id, member_id: (s!.member_id as string) ?? null, amount: Number(s!.total ?? 0) });
     redirect(`/admin/signups/${id}`);
@@ -67,25 +85,25 @@ export default async function SignupDetail({ params, searchParams }: { params: P
         {Boolean(s.integration_error) && <p className="text-sm text-red-800">{String(s.integration_error)}</p>}
         <div className="ml-auto flex flex-wrap gap-2">
           {can(me, "send_links") && s.status !== "paid" && s.status !== "complete" && Number(s.total ?? 0) >= 0 && <form action={link}><button className="rounded bg-nf-blue px-3 py-1.5 text-sm text-white">New payment link</button></form>}
-          {can(me, "retry_signup") && <form action={retry}><button className="rounded bg-nf-navy px-3 py-1.5 text-sm text-white">Retry integration</button></form>}
-          {can(me, "view_payments") && s.status === "pending_payment" && <form action={paid}><ConfirmSubmit label="Mark as paid" confirm="Mark paid without a Stripe payment" /></form>}
+          {can(me, "retry_signup") && s.status !== "paid" && s.status !== "complete" && <form action={retry}><button className="rounded bg-nf-navy px-3 py-1.5 text-sm text-white">Retry integration</button></form>}
+          {can(me, "manage_staff") && s.status === "pending_payment" && <form action={paid}><ConfirmSubmit label="Mark as paid" confirm="Mark paid without a Stripe payment" /></form>}
         </div>
       </div>
       {sp.e && <p className="mb-4 rounded bg-red-50 p-3 text-red-800">{sp.e}</p>}
-      {sp.link && (
+      {safeMemberLink(sp.link) && (
         <div className="mb-6 rounded-lg border border-sky-200 bg-sky-50 p-4 text-sky-900">
           <p className="font-medium">New payment link ready: send it to {String(s.email)}. The old link no longer works.</p>
-          <CopyLink url={sp.link} email={String(s.email)} subject="Finish your NextFab membership payment" />
+          <CopyLink url={safeMemberLink(sp.link)!} email={String(s.email)} subject="Finish your NextFab membership payment" />
         </div>
       )}
 
-      <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
+      <div className="grid gap-6 lg:grid-cols-[2fr_1fr] [&>*]:min-w-0 [&_dd]:break-all">
         <div className="space-y-6">
           <Card title="Selection">
             <DL items={[
               ["Plan", s.plan ? PLANS[s.plan as PlanId]?.label : null],
               ["Discount", s.discount_type ? `${s.discount_type} — ${s.discount_plan}` : null],
-              ["Proof", s.discount_proof_link ? <a className="text-nf-blue underline" href={String(s.discount_proof_link).startsWith("http") ? String(s.discount_proof_link) : `https://${s.discount_proof_link}`} target="_blank">{String(s.discount_proof_link)}</a> : proof ? <a className="text-nf-blue underline" href={proof} target="_blank">View upload</a> : null],
+              ["Proof", s.discount_proof_link ? <a className="text-nf-blue underline" rel="noopener noreferrer" href={proofHref(String(s.discount_proof_link))} target="_blank">{String(s.discount_proof_link)}</a> : proof ? <a className="text-nf-blue underline" href={proof} target="_blank">View upload</a> : null],
               ["Add-ons", addons.join(", ")],
               ["Group", group ? `${group.name}${group.is_subtenant ? " (Subtenant)" : ""}` : null],
               ["Course", s.course_name as string],

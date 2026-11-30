@@ -1,8 +1,15 @@
 import { NextResponse } from "next/server";
 import { db, saveFile, newToken, normEmail, type Row } from "@/lib/store";
 import { computeQuote, parseSignupType, type AddonId, type DiscountPlanId, type PlanId } from "@/lib/pricing";
-import { validateSignup, checkFile } from "@/lib/validation";
-import { runIntegration, lookupCoupon } from "@/lib/integration";
+import { validateSignup, checkFile, looksLikeAllowedFile } from "@/lib/validation";
+import { runIntegration, lookupCoupon, confirmCheckout, UserFacingError } from "@/lib/integration";
+import { rateLimit, clientIp } from "@/lib/rate-limit";
+
+const isUuid = (v: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
+async function realFile(f: File | null) {
+  if (!f || f.size === 0) return true;
+  return looksLikeAllowedFile(new Uint8Array(await f.slice(0, 8).arrayBuffer()));
+}
 
 export const runtime = "nodejs";
 
@@ -14,7 +21,15 @@ const TEXT_FIELDS = [
 ];
 
 export async function POST(req: Request) {
-  const form = await req.formData();
+  if (!rateLimit(`signup:${clientIp(req)}`, 10, 10 * 60_000)) {
+    return NextResponse.json({ ok: false, errors: { _form: "Too many attempts. Wait a few minutes and try again." } }, { status: 429 });
+  }
+  let form: FormData;
+  try {
+    form = await req.formData();
+  } catch {
+    return NextResponse.json({ ok: false, errors: { _form: "Something went wrong sending the form. Please try again." } }, { status: 400 });
+  }
   const type = parseSignupType(String(form.get("type") ?? ""));
   const f: Record<string, string> = {};
   for (const k of TEXT_FIELDS) f[k] = String(form.get(k) ?? "").trim();
@@ -28,8 +43,12 @@ export async function POST(req: Request) {
 
   // Resume an earlier attempt (link from the payment page's "back" button).
   const resumeToken = String(form.get("resume") ?? "");
-  const existing = resumeToken ? await db.findOne("signups", { resume_token: resumeToken }) : null;
-  if (existing && existing.status === "paid") return NextResponse.json({ ok: false, errors: { _form: "This sign-up is already paid." } }, { status: 409 });
+  let existing = resumeToken ? await db.findOne("signups", { resume_token: resumeToken }) : null;
+  // They may have paid in another tab and come back with Back: check Stripe before overwriting anything.
+  if (existing && existing.status === "pending_payment") existing = (await confirmCheckout(existing.id).catch(() => existing)) ?? existing;
+  if (existing && (existing.status === "paid" || existing.status === "complete")) {
+    return NextResponse.json({ ok: true, redirect: `/join/thank-you?t=${existing.resume_token}` });
+  }
 
   const photo = form.get("photo") as File | null;
   const proof = form.get("discount_proof") as File | null;
@@ -43,22 +62,24 @@ export async function POST(req: Request) {
   const errors = validateSignup(type, f, files);
   const photoErr = photo && photo.size > 0 ? checkFile(photo) : null;
   if (photoErr) errors.photo = photoErr;
+  else if (!(await realFile(photo))) errors.photo = "That file isn't a PNG, JPG, GIF or PDF.";
   const proofErr = proof && proof.size > 0 ? checkFile(proof) : null;
   if (proofErr) errors.discount_proof = proofErr;
+  else if (!(await realFile(proof))) errors.discount_proof = "That file isn't a PNG, JPG, GIF or PDF.";
 
   // Server-side lookups — the browser can't fake a price, group or course.
   let group: Row | null = null, course: Row | null = null;
   if (type === "group" && f.group_id) {
-    group = await db.get("groups", f.group_id);
+    group = isUuid(f.group_id) ? await db.get("groups", f.group_id) : null;
     if (!group) errors.group_id = "Unknown Group ID";
   }
   if (type === "maker-series" && f.course_id) {
-    course = await db.get("courses", f.course_id);
+    course = isUuid(f.course_id) ? await db.get("courses", f.course_id) : null;
     if (!course || course.status === "Inactive") errors.course_id = "This course is not open for registration";
   }
   let coupon = null;
   if (f.coupon_code && type !== "group") {
-    coupon = await lookupCoupon(f.coupon_code);
+    coupon = await lookupCoupon(f.coupon_code).catch(() => null);
     if (!coupon) errors.coupon_code = "Coupon not valid";
   }
 
@@ -77,6 +98,9 @@ export async function POST(req: Request) {
 
   if (coupon && coupon.minimum_amount && quote.subtotal < coupon.minimum_amount) {
     return NextResponse.json({ ok: false, errors: { coupon_code: `This coupon needs an order of at least $${coupon.minimum_amount}` } }, { status: 422 });
+  }
+  if (coupon && type === "maker-series" && quote.total <= 0) {
+    return NextResponse.json({ ok: false, errors: { coupon_code: "This coupon can't be used for a full course discount online. Contact Member Services." } }, { status: 422 });
   }
   if (coupon && quote.discount === 0) {
     return NextResponse.json({ ok: false, errors: { coupon_code: "This coupon doesn't apply to what you selected" } }, { status: 422 });
@@ -143,7 +167,8 @@ export async function POST(req: Request) {
   try {
     const { redirect } = await runIntegration(signup.id);
     return NextResponse.json({ ok: true, redirect });
-  } catch {
+  } catch (err) {
+    if (err instanceof UserFacingError) return NextResponse.json({ ok: false, errors: { _form: err.message } }, { status: 409 });
     // Record is saved and flagged for staff; tell the person plainly.
     return NextResponse.json(
       { ok: false, errors: { _form: "We saved your sign-up but couldn't start payment. Our team has been notified and will reach out — no need to resubmit." } },

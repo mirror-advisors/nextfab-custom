@@ -52,11 +52,4 @@ alter table staff enable row level security;
 alter table audit_log enable row level security;
 alter table inbox_state enable row level security;
 
--- Demo staff, one per role. Replace with real NextFab staff before go-live.
-insert into staff (email, name, role, refund_limit) values
-  ('manager@nextfab.test', 'Demo Manager', 'manager', 100000),
-  ('memberservices@nextfab.test', 'Demo Member Services', 'member_services', 150),
-  ('frontdesk@nextfab.test', 'Demo Front Desk', 'front_desk', 0),
-  ('it@nextfab.test', 'Demo IT', 'it', 0),
-  ('readonly@nextfab.test', 'Demo Read-only', 'read_only', 0)
-on conflict (email) do nothing;
+-- Demo staff accounts live in supabase/seed.sql (development only), never in a migration.

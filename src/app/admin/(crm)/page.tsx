@@ -49,7 +49,7 @@ export default async function Dashboard() {
           </Link>
         ))}
       </div>
-      <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
+      <div className="grid gap-6 lg:grid-cols-[2fr_1fr] [&>*]:min-w-0">
         <div>
           <h2 className="mb-3 font-semibold">Recent sign-ups</h2>
           <Table head={["Name", "Type", "Total", "Status", "Integration", "When"]} empty={!signups.length}>

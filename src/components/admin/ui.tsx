@@ -73,7 +73,14 @@ export function DL({ items }: { items: [string, React.ReactNode][] }) {
   );
 }
 
-export const fmtDate = (d: unknown) =>
-  d ? new Date(String(d).length === 10 ? `${d}T00:00` : String(d)).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "";
-export const fmtDateTime = (d: unknown) =>
-  d ? new Date(String(d)).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+// Staff work in Philadelphia; the server runs in UTC. Plain dates (YYYY-MM-DD) are shown as written.
+const TZ = "America/New_York";
+export const fmtDate = (d: unknown) => {
+  if (!d) return "";
+  const s = String(d);
+  return s.length === 10
+    ? new Date(`${s}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "UTC" })
+    : new Date(s).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: TZ });
+};
+export const fmtDateTime = (d: unknown, withZone = false) =>
+  d ? new Date(String(d)).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: TZ, ...(withZone && { year: "numeric", timeZoneName: "short" }) }) : "";

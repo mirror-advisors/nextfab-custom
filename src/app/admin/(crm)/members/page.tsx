@@ -21,10 +21,10 @@ export default async function Members({ searchParams }: { searchParams: Promise<
     <>
       <PageHead title="Members" sub="Formerly the Contacts module. Email is unique — duplicates are blocked." action={<NewButton href="/admin/members/new">Create Member</NewButton>} />
       <form className="mb-4 flex flex-wrap gap-2">
-        <select name="status" defaultValue={status} className="nf-input !w-auto !py-1.5 text-sm">
+        <select name="status" aria-label="Status" defaultValue={status} className="nf-input !w-auto !py-1.5 text-sm">
           <option value="">Any status</option>{MEMBERSHIP_STATUSES.map((s) => <option key={s}>{s}</option>)}
         </select>
-        <input name="q" defaultValue={q} placeholder="Name, email, phone, MMID" className="nf-input !w-64 !py-1.5 text-sm" />
+        <input name="q" aria-label="Search" defaultValue={q} placeholder="Name, email, phone, MMID" className="nf-input !w-64 !py-1.5 text-sm" />
         <button className="rounded bg-nf-navy px-3 text-sm text-white">Filter</button>
       </form>
       <Table head={["Name", "Email", "Status", "Type", "Group", "Start date", "Source"]} empty={!rows.length}>

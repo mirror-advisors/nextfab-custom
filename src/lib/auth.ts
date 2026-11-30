@@ -5,8 +5,10 @@
 // the signature on every /admin request (pages AND server actions), and every
 // sensitive server action re-checks the role with requireStaff().
 //
-// Prototype sign-in: staff email + the shared ADMIN_PASSWORD. Production swaps that
-// one check for Google sign-in (Supabase Auth); sessions, roles and checks stay.
+// Sign-in: each staff member has their own password (scrypt hash in staff.password_hash,
+// set by a manager on the Staff page). On a developer's machine only, the shared
+// ADMIN_PASSWORD also works for demo accounts without a password. Google sign-in can
+// replace the password check later; sessions, roles and checks stay the same.
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -15,8 +17,17 @@ import { db, normEmail, type Row } from "./store";
 
 export const COOKIE = "nf_staff";
 const SESSION_MS = 12 * 60 * 60 * 1000;
-export const sessionSecret = () => process.env.ADMIN_SECRET || process.env.ADMIN_PASSWORD || "nextfab-dev-secret";
+const PROD = process.env.NODE_ENV === "production";
+export const sessionSecret = () => {
+  const s = process.env.ADMIN_SECRET;
+  // In production a real, separate signing secret is required: otherwise anyone who knows a
+  // password (or the default) could forge a session for any staff member.
+  if (PROD && (!s || s.length < 32 || s === process.env.ADMIN_PASSWORD)) throw new Error("ADMIN_SECRET must be set to a random value of 32+ characters in production.");
+  return s || process.env.ADMIN_PASSWORD || "nextfab-dev-secret";
+};
 export const adminPassword = () => process.env.ADMIN_PASSWORD || "nextfab";
+/** The shared demo password is for local development only. */
+export const demoLoginAllowed = () => !PROD;
 const sign = (v: string) => crypto.createHmac("sha256", sessionSecret()).update(v).digest("base64url");
 
 export type Role = "front_desk" | "member_services" | "manager" | "it" | "read_only";
@@ -32,14 +43,14 @@ export const ROLES: Record<Role, string> = {
 export type Perm =
   | "inbox" | "view_members" | "edit_members" | "create_records" | "retry_signup" | "send_links"
   | "view_payments" | "refund" | "coupons" | "approve_requests" | "approve_access24"
-  | "reports" | "manage_staff";
+  | "reports" | "view_revenue" | "manage_staff";
 
 const PERMS: Record<Role, Perm[]> = {
   front_desk: ["inbox", "view_members", "edit_members", "create_records", "send_links"],
   member_services: ["inbox", "view_members", "edit_members", "create_records", "retry_signup", "send_links", "view_payments", "refund", "approve_requests", "reports"],
-  manager: ["inbox", "view_members", "edit_members", "create_records", "retry_signup", "send_links", "view_payments", "refund", "coupons", "approve_requests", "approve_access24", "reports", "manage_staff"],
+  manager: ["inbox", "view_members", "edit_members", "create_records", "retry_signup", "send_links", "view_payments", "refund", "coupons", "approve_requests", "approve_access24", "reports", "view_revenue", "manage_staff"],
   it: ["view_members"],
-  read_only: ["reports"],
+  read_only: ["reports", "view_revenue"],
 };
 
 export type Staff = { id: string; email: string; name: string; role: Role; refund_limit: number };
@@ -58,7 +69,8 @@ export const currentStaff = cache(async (): Promise<Staff | null> => {
   if (!id || !exp || !sig) return null;
   const want = Buffer.from(sign(`${id}.${exp}`)), got = Buffer.from(sig);
   if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return null;
-  if (Number(exp) < Date.now()) return null;
+  const expMs = Number(exp);
+  if (!Number.isFinite(expMs) || expMs < Date.now() || expMs > Date.now() + SESSION_MS + 60_000) return null;
   const row = await db.get("staff", id);
   if (!row || row.active === false) return null;
   return toStaff(row);
@@ -77,11 +89,31 @@ export async function requireStaff(perm?: Perm): Promise<Staff> {
   return s;
 }
 
-export async function login(email: string, pw: string): Promise<"ok" | "bad" | "inactive"> {
-  const a = Buffer.from(pw), b = Buffer.from(adminPassword());
-  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return "bad";
+// scrypt password hashes: "scrypt$<salt b64>$<hash b64>".
+export function hashPassword(pw: string) {
+  const salt = crypto.randomBytes(16);
+  return `scrypt$${salt.toString("base64")}$${crypto.scryptSync(pw, salt, 64).toString("base64")}`;
+}
+function verifyPassword(pw: string, stored: string) {
+  const [alg, salt, hash] = stored.split("$");
+  if (alg !== "scrypt" || !salt || !hash) return false;
+  const want = Buffer.from(hash, "base64"), got = crypto.scryptSync(pw, Buffer.from(salt, "base64"), want.length);
+  return want.length === got.length && crypto.timingSafeEqual(want, got);
+}
+const sameString = (a: string, b: string) => {
+  const x = Buffer.from(a), y = Buffer.from(b);
+  return x.length === y.length && crypto.timingSafeEqual(x, y);
+};
+
+export async function login(email: string, pw: string, ip = "unknown"): Promise<"ok" | "bad" | "inactive" | "slow"> {
+  const { rateLimit } = await import("./rate-limit");
+  // 5 tries per email and 20 per address in 15 minutes.
+  if (!rateLimit(`login:${normEmail(email)}`, 5, 15 * 60_000) || !rateLimit(`login-ip:${ip}`, 20, 15 * 60_000)) return "slow";
   const row = await db.findOne("staff", { email: normEmail(email) });
-  if (!row) return "bad";
+  const ok = row?.password_hash
+    ? verifyPassword(pw, String(row.password_hash))
+    : demoLoginAllowed() && sameString(pw, adminPassword());
+  if (!row || !ok) return "bad";
   if (row.active === false) return "inactive";
   const exp = String(Date.now() + SESSION_MS);
   const v = `${row.id}.${exp}`;
