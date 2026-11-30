@@ -4,6 +4,9 @@ import { openCount } from "@/lib/inbox";
 import { db } from "@/lib/store";
 import { money } from "@/lib/pricing";
 import { Badge, Card, PageHead, Table, fmtDateTime, statusTone } from "@/components/admin/ui";
+import DailyBrief from "@/components/admin/ai/DailyBrief";
+
+export const maxDuration = 60;
 
 export default async function Dashboard() {
   const me = await requireStaff();
@@ -26,6 +29,7 @@ export default async function Dashboard() {
   return (
     <>
       <PageHead title="Dashboard" sub={`Signed in as ${me.name}.`} />
+      {can(me, "inbox") && <DailyBrief name={me.name} />}
       {attention > 0 && (
         <Link href="/admin/inbox" className="mb-6 block rounded-lg border border-red-200 bg-red-50 p-4 text-red-800">
           <b>{attention} item{attention > 1 ? "s" : ""} need{attention > 1 ? "" : "s"} attention</b>: failed payments, unpaid sign-ups and requests. Open the inbox →

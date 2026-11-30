@@ -47,6 +47,7 @@ Turned on with `GEMINI_API_KEY` and `AI_ENABLED=true`; with either missing, no A
 
 | Where | What it does |
 |---|---|
+| Dashboard | **Today brief:** the few decisions that matter today, each with the button that fixes it and chips linking to the records behind it. The code groups and counts the Needs-attention items; the AI only ranks and words them. (Idea from Tyron's Tetra Ops morning brief.) |
 | Member 360 and Needs attention | **Member brief:** what's going on, up to three next steps using the console's own buttons, and a drafted email to the member (with `[link]` where staff paste a payment link). In the inbox it loads only when staff click **AI brief**. |
 | Sign-up page | **Discount proof check:** is it the right kind of document for the category, does the name match, has it expired. Discounted sign-ups now also appear in Needs attention as **Discount proof** until someone closes them. |
 | 24-hour access page | **Insurance check:** insured name, insurer, policy dates, general liability limit, whether NextFab is named; flags a policy end date that differs from the form and can fill it in. |

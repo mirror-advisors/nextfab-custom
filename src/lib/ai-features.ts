@@ -267,3 +267,43 @@ export async function weeklySummary(facts: Record<string, unknown>, week: string
       parts: [{ text: `Numbers (JSON):\n${JSON.stringify(facts)}` }],
     }), { fresh });
 }
+
+// ---------------------------------------------------------------------------------
+// 6. Daily brief on the dashboard: the few decisions that matter today, each citing
+//    the Needs-attention items behind it (idea borrowed from Tyron's Tetra Ops brief).
+// ---------------------------------------------------------------------------------
+export type BriefSource = { key: string; label: string; href: string; kind: string };
+export type DailyBrief = { headline: string; decisions: { title: string; why: string; urgency: "now" | "today"; sources: string[] }[] };
+
+export async function dailyBrief(sources: (BriefSource & { facts: Record<string, unknown> })[]): Promise<Saved<DailyBrief>> {
+  const facts = { today: today(), items: sources.map((s) => ({ key: s.key, ...s.facts })) };
+  return remembered("daily", today(), facts, () =>
+    generate<DailyBrief>({
+      task: `These are the items waiting on NextFab staff right now. Pick the decisions that matter most today (at most 5) for the person running the front desk and member services.
+- Items of the same type share a "group" with its exact_count (only the oldest few items of each group are listed). Make one decision per group, and use exact_count as given; never count items yourself.
+- Put money first: failed payments and refunds waiting, then members who can't get in or are blocked, then everything else. Older items matter more.
+- title: what needs deciding or doing, in under 15 words. why: one sentence with the specific facts (who, how much, how long).
+- urgency: "now" for money failing or someone blocked; otherwise "today".
+- sources: the keys of the items behind it, most important first, at most 4. Use only keys from the list.
+- headline: one short sentence, e.g. "3 things need you today, starting with 2 failed payments."`,
+      schema: {
+        type: "OBJECT",
+        properties: {
+          headline: { type: "STRING" },
+          decisions: {
+            type: "ARRAY",
+            items: {
+              type: "OBJECT",
+              properties: {
+                title: { type: "STRING" }, why: { type: "STRING" }, urgency: { type: "STRING", enum: ["now", "today"] },
+                sources: { type: "ARRAY", items: { type: "STRING", enum: sources.map((s) => s.key) } },
+              },
+              required: ["title", "why", "urgency", "sources"],
+            },
+          },
+        },
+        required: ["headline", "decisions"],
+      },
+      parts: [{ text: `Items (JSON):\n${JSON.stringify(facts)}` }],
+    }));
+}
