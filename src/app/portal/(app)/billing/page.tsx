@@ -44,7 +44,7 @@ export default async function Billing({ searchParams }: { searchParams: Promise<
               )}
               <div className="mt-4 flex flex-wrap gap-2">
                 <GhostLink href="/portal/membership/change">Request a plan change</GhostLink>
-                <GhostLink href="/portal/membership/cancel">Cancel membership</GhostLink>
+                {!b.endsOn && <GhostLink href="/portal/membership/cancel">Cancel membership</GhostLink>}
               </div>
             </Panel>
 

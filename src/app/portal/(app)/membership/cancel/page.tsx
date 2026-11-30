@@ -23,6 +23,14 @@ export default async function Cancel({ searchParams }: { searchParams: Promise<{
     }
     if (me.kind === "individual") {
       const b = await memberBilling(me);
+      if (b?.endsOn) {
+        return (
+          <Panel>
+            <p className="text-sm text-[#33424a]">Your membership already ends on <b>{niceDate(b.endsOn)}</b>. Changed your mind? Contact Member Services.</p>
+            <Link href="/portal" className="nf-btn mt-4 text-sm">Back to home</Link>
+          </Panel>
+        );
+      }
       return (
         <CancelFlow
           plan={b?.plan.label ?? me.type}

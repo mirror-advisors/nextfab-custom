@@ -43,6 +43,7 @@ export function RequestList({ requests, title = "Your requests" }: { requests: M
                 {r.effective_date && ` · takes effect ${niceDate(r.effective_date)}`}
               </p>
               {r.reply && <p className="mt-2 rounded-md bg-[#eef7fb] px-3 py-2 text-[#1d3a48]"><span className="font-semibold">Member Services:</span> {r.reply}</p>}
+              {r.status === "waiting_member" && <p className="mt-1.5 text-xs text-[#5b6b73]">To answer, call or email Member Services, or stop by the front desk. They&apos;ll update this request.</p>}
             </li>
           ))}
         </ul>

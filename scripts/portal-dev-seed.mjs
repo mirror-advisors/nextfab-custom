@@ -15,6 +15,11 @@
 //   devon.price.portaldev@example.com  group contact, Kensington Woodworks (dev), $0 group sub
 //   priya.nair.portaldev@example.com   group member, same group (try "leave group")
 //   sam.ortiz.portaldev@example.com    subtenant, no Stripe billing
+//
+// Remove everything it created (Stripe customers + subscriptions + open invoices, and the
+// members, groups, requests and login codes):
+//   node --env-file=.env.local scripts/portal-dev-seed.mjs --clean
+// Paid test charges can't be deleted in Stripe, so they stay in reports' 90-day windows.
 import Stripe from "stripe";
 import { createClient } from "@supabase/supabase-js";
 import { promises as fs } from "fs";
@@ -118,6 +123,42 @@ async function failedRenewal(customer, sub) {
   await stripe.invoiceItems.create({ customer: customer.id, invoice: inv.id, amount: monthly, currency: "usd", description: "Membership + add-ons renewal", metadata: TAG });
   await stripe.invoices.finalizeInvoice(inv.id);
   await stripe.invoices.pay(inv.id).catch(() => {}); // declines by design
+}
+
+// ---------- --clean ----------
+const SEED_GROUPS = ["KWW-DEV", "STUDIO4B-DEV"];
+const isSeedEmail = (e) => typeof e === "string" && e.endsWith(".portaldev@example.com");
+
+if (process.argv.includes("--clean")) {
+  for await (const c of stripe.customers.search({ query: "metadata['nf_seed']:'portal-dev'", limit: 100 })) {
+    for await (const inv of stripe.invoices.list({ customer: c.id, status: "open", limit: 100 })) await stripe.invoices.voidInvoice(inv.id);
+    await stripe.customers.del(c.id); // also cancels its subscriptions
+    console.log(`stripe  deleted ${c.id} ${c.email}`);
+  }
+  if (sb) {
+    const { data: members } = await sb.from("members").select("id,email").like("email", "%.portaldev@example.com");
+    const ids = (members ?? []).map((m) => m.id);
+    if (ids.length) {
+      await sb.from("member_requests").delete().in("member_id", ids);
+      await sb.from("groups").update({ contact_member_id: null }).in("contact_member_id", ids);
+      await sb.from("members").delete().in("id", ids);
+    }
+    await sb.from("portal_login_codes").delete().like("email", "%.portaldev@example.com");
+    await sb.from("groups").delete().in("group_code", SEED_GROUPS);
+    console.log(`supabase removed ${ids.length} members`);
+  } else {
+    const d = await loadLocal();
+    const ids = new Set((d.members ?? []).filter((m) => isSeedEmail(m.email)).map((m) => m.id));
+    const groupIds = new Set((d.groups ?? []).filter((g) => SEED_GROUPS.includes(g.group_code)).map((g) => g.id));
+    d.members = (d.members ?? []).filter((m) => !ids.has(m.id));
+    d.member_requests = (d.member_requests ?? []).filter((r) => !ids.has(r.member_id));
+    d.portal_login_codes = (d.portal_login_codes ?? []).filter((r) => !isSeedEmail(r.email));
+    d.groups = (d.groups ?? []).filter((g) => !groupIds.has(g.id));
+    d.audit_log = (d.audit_log ?? []).filter((r) => !ids.has(r.member_id));
+    await save();
+    console.log(`local   removed ${ids.size} members`);
+  }
+  process.exit(0);
 }
 
 // ---------- data ----------

@@ -51,7 +51,7 @@ export default async function PortalHome({ searchParams }: { searchParams: Promi
           {me.kind === "individual" && (
             <div className="mt-4 flex flex-wrap gap-2">
               <GhostLink href="/portal/billing">Plan &amp; billing</GhostLink>
-              <GhostLink href="/portal/membership/cancel">Cancel membership</GhostLink>
+              {!b?.endsOn && <GhostLink href="/portal/membership/cancel">Cancel membership</GhostLink>}
             </div>
           )}
           {me.kind === "group" && (

@@ -5,7 +5,7 @@ import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { clientIp } from "@/lib/rate-limit";
 import { endSession, sendLoginCode, verifyLoginCode } from "@/lib/portal-auth";
-import { billingPortalUrl, requireMember, groupRoster } from "@/lib/portal-member";
+import { billingPortalUrl, requireMember, groupRoster, memberBilling, memberRequests, type PortalMember } from "@/lib/portal-member";
 import { createRequest, PortalApiError, type NewRequest } from "@/lib/portal-api";
 import { CANCEL_REASONS, PLAN_CHOICES, ADDON_CHOICES } from "@/lib/requests";
 
@@ -70,6 +70,13 @@ async function send(r: NewRequest): Promise<ActionResult> {
   }
 }
 
+/** One live request of each kind: the console only blocks a second *open* cancellation. */
+async function alreadyPending(me: PortalMember, type: NewRequest["type"]) {
+  const reqs = await memberRequests(me);
+  return Boolean(reqs?.some((r) => r.type === type && (r.status === "open" || r.status === "waiting_member")));
+}
+const PENDING_MSG = "You already have a request like this with Member Services. They'll reply on your home page.";
+
 const note = (v: unknown) => String(v ?? "").trim().slice(0, 2000) || undefined;
 
 export async function requestCancelAction(input: { reason: string; note?: string }): Promise<ActionResult> {
@@ -77,6 +84,9 @@ export async function requestCancelAction(input: { reason: string; note?: string
   if (me.kind !== "individual") return { ok: false, error: "Your membership is through your group. Ask to leave the group instead." };
   if (me.storage.some((s) => s.held)) return { ok: false, error: "Please return your hold tags before cancelling." };
   if (!CANCEL_REASONS.includes(input.reason)) return { ok: false, error: "Please pick a reason." };
+  if (await alreadyPending(me, "cancel")) return { ok: false, error: PENDING_MSG };
+  const ends = (await memberBilling(me))?.endsOn;
+  if (ends) return { ok: false, error: "Your membership is already set to end. Contact Member Services if you want to change that." };
   return send({ type: "cancel", reason: input.reason, note: note(input.note) });
 }
 
@@ -86,6 +96,7 @@ export async function requestPlanChangeAction(fd: FormData) {
   const plan = String(fd.get("plan") ?? "");
   const addons = fd.getAll("addons").map(String).filter((a) => ADDON_CHOICES.some((x) => x.id === a));
   if (!PLAN_CHOICES.some((p) => p.key === plan)) redirect("/portal/membership/change?error=plan");
+  if (await alreadyPending(me, "plan_change")) redirect(`/portal/membership/change?error=${encodeURIComponent(PENDING_MSG)}`);
   const res = await send({ type: "plan_change", plan, addons, note: note(fd.get("note")) });
   if (!res.ok) redirect(`/portal/membership/change?error=${encodeURIComponent(res.error)}`);
   redirect("/portal/billing?requested=plan_change");
@@ -94,6 +105,7 @@ export async function requestPlanChangeAction(fd: FormData) {
 export async function requestLeaveGroupAction(fd: FormData) {
   const me = await requireMember();
   if (me.kind !== "group") redirect("/portal");
+  if (await alreadyPending(me, "group_remove")) redirect(`/portal/membership/cancel?error=${encodeURIComponent(PENDING_MSG)}`);
   const res = await send({ type: "group_remove", note: note(fd.get("note")) });
   if (!res.ok) redirect(`/portal/membership/cancel?error=${encodeURIComponent(res.error)}`);
   redirect("/portal?requested=group_remove");
