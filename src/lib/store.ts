@@ -18,7 +18,10 @@ export type Table =
   | "lead_visits"
   | "lead_status_history"
   | "access24_requests"
-  | "access24_safety_calls";
+  | "access24_safety_calls"
+  | "staff"
+  | "audit_log"
+  | "inbox_state";
 
 type ListOpts = { eq?: Record<string, unknown>; order?: string; ascending?: boolean; limit?: number };
 
@@ -68,7 +71,42 @@ const matches = (r: Row, eq?: Record<string, unknown>) =>
   !eq || Object.entries(eq).every(([k, v]) => (r[k] ?? null) === (v ?? null));
 
 // Unique keys enforced in both backends (Postgres has the same unique indexes).
-const UNIQUE: Partial<Record<Table, string[]>> = { members: ["email"], leads: ["email"], courses: ["slug"], coupons: ["code"] };
+const UNIQUE: Partial<Record<Table, string[]>> = { members: ["email"], leads: ["email"], courses: ["slug"], coupons: ["code"], staff: ["email"], inbox_state: ["item_key"] };
+
+// ---------- automatic audit of staff writes ----------
+// Any insert/update/delete made while a staff member is signed in (admin pages and
+// their server actions) is written to audit_log with the changed fields. Public
+// flows (sign-up form, portal) have no staff session and are not logged here.
+const NOT_AUDITED: Table[] = ["audit_log", "inbox_state", "staff"];
+async function autoAudit(op: "create" | "update" | "delete", table: Table, row: Row | null, before: Row | null, patch?: Record<string, unknown>) {
+  if (NOT_AUDITED.includes(table)) return;
+  try {
+    const { currentStaff } = await import("./auth");
+    const staff = await currentStaff().catch(() => null);
+    if (!staff) return;
+    const after: Record<string, unknown> = {}, prev: Record<string, unknown> = {};
+    if (op === "update" && patch) {
+      for (const [k, v] of Object.entries(patch)) {
+        if (k === "updated_at") continue;
+        if (JSON.stringify(before?.[k] ?? null) !== JSON.stringify(v ?? null)) { after[k] = v ?? null; prev[k] = before?.[k] ?? null; }
+      }
+      if (!Object.keys(after).length) return;
+    }
+    const target = row ?? before;
+    const label = target ? String(target.name ?? `${target.first_name ?? ""} ${target.last_name ?? ""}`.trim() ?? "") : "";
+    const memberId = table === "members" ? target?.id : (target?.member_id as string | undefined);
+    const what = table.replace(/_/g, " ").replace(/s$/, "");
+    await db.insert("audit_log", {
+      staff_id: staff.id, staff_name: staff.name, action: `${table}.${op}`,
+      summary: op === "update" ? `Changed ${what}${label ? ` ${label}` : ""}: ${Object.keys(after).join(", ")}` : `${op === "create" ? "Created" : "Deleted"} ${what}${label ? ` ${label}` : ""}`,
+      target_type: table, target_id: target?.id ?? null, member_id: memberId ?? null,
+      before: op === "update" ? prev : op === "delete" ? before : null,
+      after: op === "update" ? after : op === "create" ? row : null,
+    });
+  } catch (err) {
+    console.error("[audit] auto-audit failed", table, op, err);
+  }
+}
 
 // ---------- public API ----------
 export const db = {
@@ -108,6 +146,12 @@ export const db = {
   },
 
   async insert(table: Table, data: Record<string, unknown>): Promise<Row> {
+    const row = await this.rawInsert(table, data);
+    await autoAudit("create", table, row, null);
+    return row;
+  },
+
+  async rawInsert(table: Table, data: Record<string, unknown>): Promise<Row> {
     if (usingSupabase) {
       const { data: row, error } = await supabase().from(table).insert(data).select("*").single();
       if (error) {
@@ -130,6 +174,13 @@ export const db = {
   },
 
   async update(table: Table, id: string, patch: Record<string, unknown>): Promise<Row> {
+    const before = NOT_AUDITED.includes(table) ? null : await this.get(table, id);
+    const row = await this.rawUpdate(table, id, patch);
+    if (!NOT_AUDITED.includes(table)) await autoAudit("update", table, row, before, patch);
+    return row;
+  },
+
+  async rawUpdate(table: Table, id: string, patch: Record<string, unknown>): Promise<Row> {
     const p = { ...patch, updated_at: new Date().toISOString() };
     if (usingSupabase) {
       const { data, error } = await supabase().from(table).update(p).eq("id", id).select("*").single();
@@ -154,6 +205,12 @@ export const db = {
   },
 
   async remove(table: Table, id: string) {
+    const before = NOT_AUDITED.includes(table) ? null : await this.get(table, id);
+    await this.rawRemove(table, id);
+    if (before) await autoAudit("delete", table, null, before);
+  },
+
+  async rawRemove(table: Table, id: string) {
     if (usingSupabase) {
       const { error } = await supabase().from(table).delete().eq("id", id);
       if (error) throw new Error(error.message);

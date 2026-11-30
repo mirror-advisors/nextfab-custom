@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { requireStaff } from "@/lib/auth";
 import { db, DuplicateError } from "@/lib/store";
 import { courseStatus, slugify } from "@/lib/courses";
 import { coursePrice, money } from "@/lib/pricing";
@@ -6,12 +7,14 @@ import { siteUrl } from "@/lib/integration";
 import { Badge, PageHead, Table, fmtDate, statusTone } from "@/components/admin/ui";
 
 export default async function Courses({ searchParams }: { searchParams: Promise<{ e?: string }> }) {
+  await requireStaff("view_members");
   const { e } = await searchParams;
   const [courses, signups] = await Promise.all([db.list("courses", { order: "start_date", ascending: true }), db.list("signups", { eq: { type: "maker-series" } })]);
   const today = new Date().toISOString().slice(0, 10);
 
   async function create(fd: FormData) {
     "use server";
+    await requireStaff("edit_members");
     const name = String(fd.get("name") ?? "").trim();
     const level = String(fd.get("level") ?? "");
     const start = String(fd.get("start_date") ?? "");
@@ -33,6 +36,7 @@ export default async function Courses({ searchParams }: { searchParams: Promise<
   }
   async function setStatus(fd: FormData) {
     "use server";
+    await requireStaff("edit_members");
     await db.update("courses", String(fd.get("id")), { status: String(fd.get("status")) });
     redirect("/admin/courses");
   }

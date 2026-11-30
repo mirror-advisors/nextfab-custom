@@ -3,10 +3,17 @@ import { notFound, redirect } from "next/navigation";
 import { db, fileUrl } from "@/lib/store";
 import { money, PLANS, type PlanId } from "@/lib/pricing";
 import { markPaid, runIntegration } from "@/lib/integration";
+import { can, requireStaff } from "@/lib/auth";
+import { audit } from "@/lib/audit";
+import { freshPaymentLink } from "@/lib/admin-stripe";
+import ConfirmSubmit from "@/components/admin/ConfirmSubmit";
+import CopyLink from "@/components/admin/CopyLink";
 import { Badge, Card, DL, PageHead, fmtDate, fmtDateTime, statusTone } from "@/components/admin/ui";
 
-export default async function SignupDetail({ params }: { params: Promise<{ id: string }> }) {
+export default async function SignupDetail({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ link?: string; e?: string }> }) {
+  const me = await requireStaff("view_members");
   const { id } = await params;
+  const sp = await searchParams;
   const s = await db.get("signups", id);
   if (!s) notFound();
   const [photo, proof, sig, group] = await Promise.all([
@@ -14,15 +21,29 @@ export default async function SignupDetail({ params }: { params: Promise<{ id: s
     s.group_id ? db.get("groups", String(s.group_id)) : null,
   ]);
 
+  const who = `${s.first_name} ${s.last_name}`;
   async function retry() {
     "use server";
-    try { await runIntegration(id); } catch { /* status written to record */ }
+    const staff = await requireStaff("retry_signup");
+    let result = "ok";
+    try { await runIntegration(id); } catch (err) { result = (err as Error).message; /* status written to record */ }
+    await audit(staff, { action: "signup.retry", summary: `Retried sign-up for ${who}: ${result}`, target_type: "signup", target_id: id, member_id: (s!.member_id as string) ?? null });
     redirect(`/admin/signups/${id}`);
   }
   async function paid() {
     "use server";
+    const staff = await requireStaff("view_payments");
     await markPaid(id);
+    await audit(staff, { action: "signup.mark_paid", summary: `Marked ${who}'s sign-up as paid by hand (payment taken outside Stripe Checkout)`, target_type: "signup", target_id: id, member_id: (s!.member_id as string) ?? null, amount: Number(s!.total ?? 0) });
     redirect(`/admin/signups/${id}`);
+  }
+  async function link() {
+    "use server";
+    const staff = await requireStaff("send_links");
+    let url = "";
+    try { url = await freshPaymentLink(id); } catch (err) { redirect(`/admin/signups/${id}?e=${encodeURIComponent((err as Error).message)}`); }
+    await audit(staff, { action: "link.payment", summary: `Created a new payment link for ${who}`, target_type: "signup", target_id: id, member_id: (s!.member_id as string) ?? null });
+    redirect(`/admin/signups/${id}?link=${encodeURIComponent(url)}`);
   }
 
   const lines = (s.quote_lines as { label: string; amount: number }[]) ?? [];
@@ -44,11 +65,19 @@ export default async function SignupDetail({ params }: { params: Promise<{ id: s
       <div className={`mb-6 flex flex-wrap items-center gap-4 rounded-lg border p-4 ${s.integration_status === "Error" ? "border-red-200 bg-red-50" : "border-gray-200 bg-white"}`}>
         <div className="flex gap-2"><Badge tone={statusTone(s.status)}>{String(s.status).replace("_", " ")}</Badge><Badge tone={statusTone(s.integration_status)}>Integration: {String(s.integration_status)}</Badge></div>
         {Boolean(s.integration_error) && <p className="text-sm text-red-800">{String(s.integration_error)}</p>}
-        <div className="ml-auto flex gap-2">
-          <form action={retry}><button className="rounded bg-nf-navy px-3 py-1.5 text-sm text-white">Retry integration</button></form>
-          {s.status === "pending_payment" && <form action={paid}><button className="rounded border border-gray-300 bg-white px-3 py-1.5 text-sm">Mark as paid</button></form>}
+        <div className="ml-auto flex flex-wrap gap-2">
+          {can(me, "send_links") && s.status !== "paid" && s.status !== "complete" && Number(s.total ?? 0) >= 0 && <form action={link}><button className="rounded bg-nf-blue px-3 py-1.5 text-sm text-white">New payment link</button></form>}
+          {can(me, "retry_signup") && <form action={retry}><button className="rounded bg-nf-navy px-3 py-1.5 text-sm text-white">Retry integration</button></form>}
+          {can(me, "view_payments") && s.status === "pending_payment" && <form action={paid}><ConfirmSubmit label="Mark as paid" confirm="Mark paid without a Stripe payment" /></form>}
         </div>
       </div>
+      {sp.e && <p className="mb-4 rounded bg-red-50 p-3 text-red-800">{sp.e}</p>}
+      {sp.link && (
+        <div className="mb-6 rounded-lg border border-sky-200 bg-sky-50 p-4 text-sky-900">
+          <p className="font-medium">New payment link ready: send it to {String(s.email)}. The old link no longer works.</p>
+          <CopyLink url={sp.link} email={String(s.email)} subject="Finish your NextFab membership payment" />
+        </div>
+      )}
 
       <div className="grid gap-6 lg:grid-cols-[2fr_1fr]">
         <div className="space-y-6">

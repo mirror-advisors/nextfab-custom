@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { requireStaff } from "@/lib/auth";
 import { db } from "@/lib/store";
 import { money } from "@/lib/pricing";
 import { Badge, PageHead, Table, fmtDateTime, statusTone } from "@/components/admin/ui";
@@ -6,6 +7,7 @@ import { Badge, PageHead, Table, fmtDateTime, statusTone } from "@/components/ad
 const FILTERS = [["all", "All"], ["pending_payment", "Awaiting payment"], ["paid", "Paid"], ["complete", "Complete (no payment)"], ["error", "Errors"]];
 
 export default async function Signups({ searchParams }: { searchParams: Promise<{ filter?: string; q?: string }> }) {
+  await requireStaff("view_members");
   const { filter = "all", q = "" } = await searchParams;
   let rows = await db.list("signups");
   if (filter === "error") rows = rows.filter((r) => r.integration_status === "Error");

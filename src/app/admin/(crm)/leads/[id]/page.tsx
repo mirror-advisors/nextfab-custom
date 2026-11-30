@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { requireStaff } from "@/lib/auth";
 import { notFound, redirect } from "next/navigation";
 import { db, DuplicateError } from "@/lib/store";
 import { LEAD_SECTIONS } from "@/lib/schemas";
@@ -7,6 +8,7 @@ import RecordForm, { formValues } from "@/components/admin/RecordForm";
 import { Badge, Card, PageHead, fmtDateTime, statusTone } from "@/components/admin/ui";
 
 export default async function LeadDetail({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ e?: string; dup?: string; conflict?: string; saved?: string }> }) {
+  await requireStaff("view_members");
   const { id } = await params;
   const sp = await searchParams;
   const lead = await db.get("leads", id);
@@ -19,6 +21,7 @@ export default async function LeadDetail({ params, searchParams }: { params: Pro
 
   async function save(fd: FormData) {
     "use server";
+    await requireStaff("edit_members");
     const v = formValues(fd, LEAD_SECTIONS);
     if (!v.first_name) redirect(`/admin/leads/${id}?e=First+Name+is+required`);
     try {
@@ -33,12 +36,14 @@ export default async function LeadDetail({ params, searchParams }: { params: Pro
   }
   async function addVisit(fd: FormData) {
     "use server";
+    await requireStaff("edit_members");
     const at = String(fd.get("visited_at") ?? "");
     if (at) await db.insert("lead_visits", { lead_id: id, visited_at: at, host_member: String(fd.get("host_member") ?? "") || null });
     redirect(`/admin/leads/${id}`);
   }
   async function convert(fd: FormData) {
     "use server";
+    await requireStaff("edit_members");
     const merge = String(fd.get("merge_into") ?? "") || undefined;
     let memberId: string;
     try {

@@ -34,7 +34,11 @@ async function stripePrices(): Promise<Map<string, Stripe.Price>> {
   return byKey;
 }
 
-const productId = (p: Stripe.Price) => (typeof p.product === "string" ? p.product : p.product.id);
+export const productId = (p: Stripe.Price) => (typeof p.product === "string" ? p.product : p.product.id);
+
+/** Catalog key → Stripe Price (cached 5 min). Shared with the staff console. */
+export const catalogPrices = () => stripePrices();
+export const catalogNames = () => Object.fromEntries(Object.entries(CATALOG).map(([k, v]) => [k, v.name]));
 
 // ---- Coupons: members type a Stripe promotion code (preferred) or a coupon ID ----
 function fromStripeCoupon(code: string, coupon: Stripe.Coupon, byProduct: Map<string, string>, minimum?: number | null): Coupon | null {
@@ -63,8 +67,10 @@ export async function resolveCoupon(code: string): Promise<{ coupon: Coupon; dis
     const prices = await stripePrices();
     const byProduct = new Map([...prices].map(([k, p]) => [productId(p), k]));
     // 1) A promotion code: the customer-facing code, case-insensitive in Stripe.
-    const promos = await stripe.promotionCodes.list({ code: c, active: true, limit: 1, expand: ["data.promotion.coupon"] });
-    const promo = promos.data[0];
+    const promos = await stripe.promotionCodes.list({ code: c, limit: 10, expand: ["data.promotion.coupon"] });
+    const promo = promos.data.find((p) => p.active);
+    // A code that exists but is paused or expired is not valid, even if a coupon has the same ID.
+    if (!promo && promos.data.length) return null;
     if (promo) {
       const raw = (promo as unknown as { promotion?: { coupon?: string | Stripe.Coupon }; coupon?: string | Stripe.Coupon }).promotion?.coupon
         ?? (promo as unknown as { coupon?: string | Stripe.Coupon }).coupon;

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { requireStaff } from "@/lib/auth";
 import { redirect } from "next/navigation";
 import { db, DuplicateError } from "@/lib/store";
 import { memberSections } from "@/lib/schemas";
@@ -7,10 +8,12 @@ import RecordForm, { formValues } from "@/components/admin/RecordForm";
 import { PageHead } from "@/components/admin/ui";
 
 export default async function NewMember({ searchParams }: { searchParams: Promise<{ e?: string; lead?: string; member?: string }> }) {
+  await requireStaff("create_records");
   const sp = await searchParams;
   const sections = memberSections(await sortedGroups());
   async function create(fd: FormData) {
     "use server";
+    await requireStaff("create_records");
     const v = formValues(fd, sections);
     if (!v.first_name || !v.email) redirect("/admin/members/new?e=First+Name+and+Email+are+required");
     // Check Leads first so their history isn't lost by creating a duplicate Member.

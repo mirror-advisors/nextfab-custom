@@ -1,0 +1,121 @@
+// "Needs attention": one list of everything waiting on staff. Items are worked out
+// live from the sign-ups, 24-hour requests and Stripe, so they disappear on their own
+// once the problem is fixed. inbox_state remembers who owns an item and whether it
+// was snoozed or marked done; it also holds manual items such as refund requests.
+import { db, type Row } from "./store";
+import { failedInvoices, memberByCustomer } from "./admin-stripe";
+
+export type InboxKind = "payment_failed" | "unpaid_signup" | "signup_error" | "access24" | "refund_request";
+
+export const KIND_LABEL: Record<InboxKind, string> = {
+  payment_failed: "Payment failed",
+  unpaid_signup: "Signed, not paid",
+  signup_error: "Sign-up error",
+  access24: "24-hour request",
+  refund_request: "Refund approval",
+};
+
+export type InboxItem = {
+  key: string;
+  kind: InboxKind;
+  title: string;
+  detail: string;
+  memberId: string | null;
+  memberName: string;
+  amount: number | null;
+  since: string; // ISO time the problem started
+  href: string; // where the fix happens
+  owner: string | null;
+  status: "open" | "snoozed" | "done";
+  payload?: Record<string, unknown>;
+};
+
+const UNPAID_AFTER_MIN = 30;
+const name = (r: Row | null | undefined) => (r ? `${r.first_name ?? ""} ${r.last_name ?? ""}`.trim() || String(r.email ?? "") : "Unknown");
+
+export async function inboxItems(): Promise<InboxItem[]> {
+  const [signups, access24, state, invoices] = await Promise.all([
+    db.list("signups", { limit: 300 }),
+    db.list("access24_requests", { eq: { status: "Requested" } }),
+    db.list("inbox_state", { limit: 500 }),
+    failedInvoices().catch(() => []),
+  ]);
+  const items: Omit<InboxItem, "owner" | "status">[] = [];
+  const cutoff = Date.now() - UNPAID_AFTER_MIN * 60_000;
+
+  for (const s of signups) {
+    if (s.integration_status === "Error") {
+      items.push({
+        key: `signup-error:${s.id}`, kind: "signup_error", title: "Sign-up couldn't start payment",
+        detail: String(s.integration_error ?? "Integration error"), memberId: (s.member_id as string) ?? null,
+        memberName: name(s), amount: Number(s.total ?? 0), since: String(s.updated_at ?? s.created_at), href: `/admin/signups/${s.id}`,
+      });
+    } else if (s.status === "pending_payment" && new Date(String(s.updated_at ?? s.created_at)).getTime() < cutoff) {
+      items.push({
+        key: `signup-unpaid:${s.id}`, kind: "unpaid_signup", title: "Signed the agreement but hasn't paid",
+        detail: `${String(s.type).replace("-", " ")} sign-up${s.coupon_code ? ` · coupon ${s.coupon_code}` : ""}`,
+        memberId: (s.member_id as string) ?? null, memberName: name(s), amount: Number(s.total ?? 0),
+        since: String(s.updated_at ?? s.created_at), href: `/admin/signups/${s.id}`,
+      });
+    }
+  }
+
+  for (const inv of invoices) {
+    const cus = typeof inv.customer === "string" ? inv.customer : inv.customer?.id;
+    const m = await memberByCustomer(cus);
+    items.push({
+      key: `invoice:${inv.id}`, kind: "payment_failed", title: "Renewal payment failed",
+      detail: `${inv.attempt_count} attempt${inv.attempt_count === 1 ? "" : "s"}${inv.last_finalization_error?.message ? ` · ${inv.last_finalization_error.message}` : ""}`,
+      memberId: m?.id ?? null, memberName: m ? name(m) : inv.customer_email ?? "Unknown customer",
+      amount: (inv.amount_due ?? 0) / 100, since: new Date((inv.created ?? 0) * 1000).toISOString(),
+      href: m ? `/admin/members/${m.id}` : "/admin/payments",
+    });
+  }
+
+  for (const r of access24) {
+    const m = await db.get("members", String(r.member_id));
+    items.push({
+      key: `access24:${r.id}`, kind: "access24", title: "New 24-hour access request", detail: "Needs a safety call",
+      memberId: m?.id ?? null, memberName: name(m), amount: null, since: String(r.created_at), href: `/admin/access24/${r.id}`,
+    });
+  }
+
+  for (const st of state) {
+    if (st.kind !== "refund_request") continue;
+    const p = (st.payload ?? {}) as Record<string, unknown>;
+    items.push({
+      key: String(st.item_key), kind: "refund_request", title: `Refund over ${String(p.requested_by_name ?? "staff")}'s limit`,
+      detail: `${String(p.reason ?? "")}${p.note ? ` · ${p.note}` : ""}`, memberId: (p.member_id as string) ?? null,
+      memberName: String(p.member_name ?? "Unknown"), amount: Number(p.amount ?? 0), since: String(st.created_at),
+      href: `/admin/members/${p.member_id}`, payload: p,
+    });
+  }
+
+  const byKey = new Map(state.map((s) => [String(s.item_key), s]));
+  const now = Date.now();
+  return items
+    .map((it) => {
+      const st = byKey.get(it.key);
+      let status = (st?.status as InboxItem["status"]) ?? "open";
+      if (status === "snoozed" && st?.snoozed_until && new Date(String(st.snoozed_until)).getTime() < now) status = "open";
+      return { ...it, owner: (st?.owner_name as string) ?? null, status };
+    })
+    .sort((a, b) => a.since.localeCompare(b.since));
+}
+
+// Short-lived count for the sidebar badge, so every page load doesn't call Stripe.
+let countCache: { at: number; n: number } | null = null;
+export async function openCount(): Promise<number> {
+  if (countCache && Date.now() - countCache.at < 60_000) return countCache.n;
+  const n = (await inboxItems().catch(() => [])).filter((i) => i.status === "open").length;
+  countCache = { at: Date.now(), n };
+  return n;
+}
+export const resetInboxCount = () => { countCache = null; };
+
+export async function setInboxState(key: string, patch: Record<string, unknown>) {
+  const row = await db.findOne("inbox_state", { item_key: key });
+  if (row) await db.update("inbox_state", row.id, patch);
+  else await db.insert("inbox_state", { item_key: key, ...patch });
+  resetInboxCount();
+}

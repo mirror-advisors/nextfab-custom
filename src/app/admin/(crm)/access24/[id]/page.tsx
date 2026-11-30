@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { requireStaff } from "@/lib/auth";
 import { notFound, redirect } from "next/navigation";
 import { db, fileUrl, saveFile } from "@/lib/store";
 import { isAdmin } from "@/lib/auth";
@@ -19,6 +20,7 @@ async function guard(id: string) {
 }
 
 export default async function Access24Detail({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ e?: string; ok?: string }> }) {
+  await requireStaff("view_members");
   const { id } = await params;
   const sp = await searchParams;
   const req = await db.get("access24_requests", id);
@@ -35,6 +37,7 @@ export default async function Access24Detail({ params, searchParams }: { params:
 
   async function setStage(fd: FormData) {
     "use server";
+    await requireStaff("edit_members");
     const r = await guard(id);
     const s = str(fd, "status");
     if (!STAGES.includes(s)) back(id, "e=Unknown+status");
@@ -45,6 +48,7 @@ export default async function Access24Detail({ params, searchParams }: { params:
 
   async function addCall(fd: FormData) {
     "use server";
+    await requireStaff("edit_members");
     const r = await guard(id);
     const staff = str(fd, "staff_person"), at = str(fd, "called_at");
     if (!staff || !at) back(id, "e=Staff+person+and+call+time+are+required");
@@ -59,6 +63,7 @@ export default async function Access24Detail({ params, searchParams }: { params:
 
   async function saveOnboarding(fd: FormData) {
     "use server";
+    await requireStaff("edit_members");
     const r = await guard(id);
     const coiFile = fd.get("coi") as File | null;
     const patch: Record<string, unknown> = { eoc_rating: str(fd, "eoc_rating") || null, coi_end_date: str(fd, "coi_end_date") || null };
@@ -79,6 +84,7 @@ export default async function Access24Detail({ params, searchParams }: { params:
 
   async function approve(fd: FormData) {
     "use server";
+    await requireStaff("approve_access24");
     const r = await guard(id);
     const m = await db.get("members", String(r.member_id));
     const c = await db.list("access24_safety_calls", { eq: { request_id: id } });
@@ -92,6 +98,7 @@ export default async function Access24Detail({ params, searchParams }: { params:
 
   async function close(fd: FormData) {
     "use server";
+    await requireStaff("edit_members");
     const r = await guard(id);
     const outcome = str(fd, "outcome");
     const notes = str(fd, "decision_notes");

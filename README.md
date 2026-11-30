@@ -9,7 +9,23 @@ npm run dev -- -p 3005     # http://localhost:3005
 
 The app runs with **no setup**. Without Supabase or Stripe keys, it stores data in `.data/db.json` and `.data/uploads/`, and it shows a demo checkout page instead of Stripe. Seed groups, courses, coupons (`WELCOME25`, `MAKER10`) and leads are created on first run.
 
-Staff CRM: `/admin`. The password is `nextfab`, or whatever you set in `ADMIN_PASSWORD`.
+Staff console: `/admin`. Sign in with a demo staff account (`manager@`, `memberservices@`, `frontdesk@`, `it@` or `readonly@nextfab.test`) and the staff password (`nextfab`, or whatever you set in `ADMIN_PASSWORD`). Supabase: run `supabase/migrations/0003_staff_admin.sql`.
+
+## Staff console (phase 1)
+
+| Page | What staff do there |
+|---|---|
+| `/admin/inbox` | **Needs attention**: failed renewals, sign-ups that weren't paid after 30 minutes, sign-up errors, 24-hour requests and refund approvals. Staff can take an item, snooze it or close it. Items clear by themselves once the problem is fixed. |
+| `/admin/members/[id]` | **Member 360**: CRM record and Stripe billing side by side. Actions: card-update link (Stripe Customer Portal), new payment link, retry a failed invoice, partial or full refund, a manager's approve/reject for refund requests, and a timeline. |
+| `/admin/payments` | Failed invoices, recent payments and recent refunds from Stripe |
+| `/admin/coupons` | Create Stripe coupons and promotion codes (amount or %, first payment / N months / forever, expiry, use limit, specific products) with a live price preview; pause, resume or end them |
+| `/admin/staff` | Staff accounts, roles, refund limits, and the searchable audit log |
+
+- **Roles:** Front desk, Member Services, Manager, IT and Read-only (permissions in `src/lib/auth.ts`). Every page and server action checks the role on the server. The middleware checks the session cookie's signature on every `/admin` request.
+- **Refund limits:** a refund above a person's limit becomes a request that a manager approves or rejects.
+- **Money safety:** any money action needs a second click that shows the exact amount. Stripe calls carry idempotency keys. A TEST/LIVE badge stays on screen.
+- **Audit log:** every write a signed-in staff member makes is logged by the data layer, with before and after values. Stripe actions add their own entries.
+- **Prototype sign-in:** staff email plus a shared password. Production replaces that one check with Google sign-in; sessions, roles and audit stay the same.
 
 ## Pages
 
