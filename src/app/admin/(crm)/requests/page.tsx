@@ -84,7 +84,7 @@ export default async function Requests({ searchParams }: { searchParams: Promise
       <div className="mb-4 flex justify-end text-sm"><Link href={sp.show === "all" ? "/admin/requests" : "/admin/requests?show=all"} className="text-nf-blue underline">{sp.show === "all" ? "Hide decided requests" : "Show decided requests"}</Link></div>
 
       {!active.length && <p className="rounded-lg border border-gray-200 bg-white p-10 text-center text-gray-400">No open requests.</p>}
-      <div className="space-y-4">
+      <div className="nf-stagger space-y-4">
         {active.map((r) => {
           const m = members[String(r.member_id)];
           const p = previews[r.id];

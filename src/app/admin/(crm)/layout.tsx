@@ -38,7 +38,7 @@ export default async function CrmLayout({ children }: { children: React.ReactNod
   }
   const live = stripeMode === "live";
   return (
-    <div className="flex min-h-screen bg-[#f4f6f8] text-[14px]">
+    <div data-ui="admin" className="flex min-h-screen bg-[#f4f6f8] text-[14px]">
       <aside className="sticky top-0 hidden h-screen w-56 shrink-0 flex-col bg-nf-navy text-white md:flex print:!hidden">
         <Link href="/admin" className="block px-5 py-5"><Logo className="h-5" /><span className="mt-1 block text-[10px] uppercase tracking-[0.3em] text-nf-ice">Staff console</span></Link>
         <AdminNav items={items} />
