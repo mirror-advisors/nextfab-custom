@@ -5,7 +5,7 @@
 import { db, type Row } from "./store";
 import { failedInvoices, memberByCustomer } from "./admin-stripe";
 
-export type InboxKind = "payment_failed" | "unpaid_signup" | "signup_error" | "access24" | "refund_request" | "member_request" | "group_approval";
+export type InboxKind = "payment_failed" | "unpaid_signup" | "signup_error" | "access24" | "refund_request" | "member_request" | "group_approval" | "discount_check";
 
 export const KIND_LABEL: Record<InboxKind, string> = {
   payment_failed: "Payment failed",
@@ -15,6 +15,7 @@ export const KIND_LABEL: Record<InboxKind, string> = {
   refund_request: "Refund approval",
   member_request: "Member request",
   group_approval: "Group approval",
+  discount_check: "Discount proof",
 };
 
 export type InboxItem = {
@@ -70,6 +71,15 @@ export async function inboxItems(): Promise<InboxItem[]> {
         detail: `${String(s.type).replace("-", " ")} sign-up${s.coupon_code ? ` · coupon ${s.coupon_code}` : ""}`,
         memberId: (s.member_id as string) ?? null, memberName: name(s), amount: Number(s.total ?? 0),
         since: String(s.updated_at ?? s.created_at), href: `/admin/signups/${s.id}`,
+      });
+    }
+    // Discounted memberships are charged the lower price at once; someone should check the proof.
+    if (s.discount_type && ["paid", "complete"].includes(String(s.status))) {
+      items.push({
+        key: `discount:${s.id}`, kind: "discount_check", title: "Discounted membership: check the proof",
+        detail: `${String(s.discount_type)}${s.discount_proof_path ? " · proof uploaded" : s.discount_proof_link ? " · proof is a link" : " · no proof on file"}`,
+        memberId: (s.member_id as string) ?? null, memberName: name(s), amount: null,
+        since: String(s.paid_at ?? s.updated_at ?? s.created_at), href: `/admin/signups/${s.id}`,
       });
     }
   }

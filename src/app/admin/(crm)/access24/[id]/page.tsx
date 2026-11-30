@@ -1,6 +1,6 @@
 import Link from "next/link";
 import crypto from "crypto";
-import { requireStaff } from "@/lib/auth";
+import { can, requireStaff } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { addAccess24Billing } from "@/lib/admin-stripe";
 import ConfirmSubmit from "@/components/admin/ConfirmSubmit";
@@ -10,6 +10,10 @@ import { isAdmin } from "@/lib/auth";
 import { checkFile } from "@/lib/validation";
 import { ACCESS24_PRICE, isOpen, requirements, today } from "@/lib/access24";
 import { Badge, Card, DL, PageHead, fmtDate, fmtDateTime, statusTone } from "@/components/admin/ui";
+import { InsuranceCheck } from "@/components/admin/ai/Panels";
+import { aiEnabled } from "@/lib/ai";
+
+export const maxDuration = 60;
 
 const STAGES = ["Requested", "Safety Call Scheduled", "In Onboarding"];
 const str = (fd: FormData, k: string) => String(fd.get(k) ?? "").trim();
@@ -24,7 +28,7 @@ async function guard(id: string) {
 }
 
 export default async function Access24Detail({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ e?: string; ok?: string }> }) {
-  await requireStaff("view_members");
+  const me = await requireStaff("view_members");
   const { id } = await params;
   const sp = await searchParams;
   const req = await db.get("access24_requests", id);
@@ -159,6 +163,11 @@ export default async function Access24Detail({ params, searchParams }: { params:
             <p className="mt-4 text-xs uppercase tracking-wider text-gray-400">What they&apos;ll work on</p>
             <p className="mt-1 whitespace-pre-wrap">{String(req.reason ?? "")}</p>
           </Card>
+          {aiEnabled() && Boolean(req.coi_path) && (
+            <Card title="Insurance certificate check">
+              <InsuranceCheck req={req} member={member} canEdit={open && can(me, "edit_members")} />
+            </Card>
+          )}
 
           <Card title="Onboarding record">
             <form action={saveOnboarding} className="grid gap-4 sm:grid-cols-2">

@@ -10,6 +10,10 @@ import { stripe } from "@/lib/integration";
 import ConfirmSubmit from "@/components/admin/ConfirmSubmit";
 import CopyLink from "@/components/admin/CopyLink";
 import { Badge, Card, DL, PageHead, fmtDate, fmtDateTime, statusTone } from "@/components/admin/ui";
+import { DiscountProofCheck, PhotoCheck } from "@/components/admin/ai/Panels";
+import { aiEnabled } from "@/lib/ai";
+
+export const maxDuration = 60;
 
 // "@handle" → Instagram; bare domains get https://; anything else that isn't http(s) is not linked.
 function proofHref(v: string) {
@@ -109,6 +113,11 @@ export default async function SignupDetail({ params, searchParams }: { params: P
               ["Course", s.course_name as string],
             ]} />
           </Card>
+          {aiEnabled() && Boolean(s.discount_proof_path) && (
+            <Card title="Discount proof check">
+              <DiscountProofCheck signup={s} />
+            </Card>
+          )}
           <Card title="Member information">
             <DL items={[
               ["Email", s.email as string], ["Phone", s.phone as string], ["Preferred name", s.preferred_name as string], ["Date of birth", fmtDate(s.dob)],
@@ -131,6 +140,7 @@ export default async function SignupDetail({ params, searchParams }: { params: P
           </Card>
           <Card title="Member ID photo">
             {photo ? (String(s.photo_path).endsWith(".pdf") ? <a href={photo} className="text-nf-blue underline" target="_blank">Open PDF</a> : <img src={photo} alt="Member photo" className="max-h-64 rounded" />) : <p className="text-gray-400">None</p>}
+            <PhotoCheck kind="signup" id={id} path={s.photo_path} />
           </Card>
           <Card title="Signature">
                         {sig && <img src={sig} alt="Signature" className="w-full rounded border bg-white" />}

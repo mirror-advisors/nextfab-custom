@@ -22,7 +22,8 @@ export type Table =
   | "staff"
   | "audit_log"
   | "inbox_state"
-  | "member_requests";
+  | "member_requests"
+  | "ai_notes";
 
 type ListOpts = { eq?: Record<string, unknown>; order?: string; ascending?: boolean; limit?: number };
 
@@ -72,13 +73,13 @@ const matches = (r: Row, eq?: Record<string, unknown>) =>
   !eq || Object.entries(eq).every(([k, v]) => (r[k] ?? null) === (v ?? null));
 
 // Unique keys enforced in both backends (Postgres has the same unique indexes).
-const UNIQUE: Partial<Record<Table, string[]>> = { members: ["email"], leads: ["email"], courses: ["slug"], coupons: ["code"], staff: ["email"], inbox_state: ["item_key"] };
+const UNIQUE: Partial<Record<Table, string[]>> = { members: ["email"], leads: ["email"], courses: ["slug"], coupons: ["code"], staff: ["email"], inbox_state: ["item_key"], ai_notes: ["cache_key"] };
 
 // ---------- automatic audit of staff writes ----------
 // Any insert/update/delete made while a staff member is signed in (admin pages and
 // their server actions) is written to audit_log with the changed fields. Public
 // flows (sign-up form, portal) have no staff session and are not logged here.
-const NOT_AUDITED: Table[] = ["audit_log", "inbox_state", "staff"];
+const NOT_AUDITED: Table[] = ["audit_log", "inbox_state", "staff", "ai_notes"];
 async function autoAudit(op: "create" | "update" | "delete", table: Table, row: Row | null, before: Row | null, patch?: Record<string, unknown>) {
   if (NOT_AUDITED.includes(table)) return;
   try {
@@ -252,6 +253,18 @@ export async function fileUrl(key: unknown): Promise<string | null> {
     return data?.signedUrl ?? null;
   }
   return `/api/files/${key}`;
+}
+
+/** The bytes of an uploaded file (server only), e.g. to have the AI read a document. */
+export async function readStoredFile(key: string): Promise<{ bytes: Buffer; type: string }> {
+  const ext = key.split(".").pop()?.toLowerCase() ?? "";
+  const guess = ({ pdf: "application/pdf", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", heic: "image/heic" } as Record<string, string>)[ext] ?? "application/octet-stream";
+  if (usingSupabase) {
+    const { data, error } = await supabase().storage.from(BUCKET).download(key);
+    if (error || !data) throw new Error(`Couldn't read the file: ${error?.message ?? "not found"}`);
+    return { bytes: Buffer.from(await data.arrayBuffer()), type: data.type || guess };
+  }
+  return { bytes: await readLocalFile(key), type: guess };
 }
 
 export async function readLocalFile(key: string) {

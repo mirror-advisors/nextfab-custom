@@ -17,6 +17,11 @@ import LogRequestForm from "@/components/admin/LogRequestForm";
 import { createRequest, CANCEL_REASONS, PLAN_CHOICES, ADDON_CHOICES, REQUEST_LABEL, type RequestType } from "@/lib/requests";
 import CopyLink from "@/components/admin/CopyLink";
 import { Badge, Card, DL, PageHead, fmtDate, fmtDateTime, statusTone } from "@/components/admin/ui";
+import { MemberBriefPanel, PhotoCheck } from "@/components/admin/ai/Panels";
+import { memberFacts } from "@/lib/ai-features";
+
+// AI panels stream in after the page; give them time to answer.
+export const maxDuration = 60;
 
 
 // Module-level so server actions only close over plain values (Next can't serialize closures over functions).
@@ -269,6 +274,10 @@ export default async function MemberDetail({ params, searchParams }: { params: P
         })}
       </div>
 
+      <div className="mb-6">
+        <MemberBriefPanel memberId={id} email={String(m.email ?? "")} facts={memberFacts({ m, bill, requests, signups, access24, log, group, refundRequests })} />
+      </div>
+
       <div className="grid gap-6 xl:grid-cols-[1fr_1fr_320px] [&>*]:min-w-0">
         <Card title="CRM record">
           <DL items={[
@@ -309,6 +318,7 @@ export default async function MemberDetail({ params, searchParams }: { params: P
         <div className="space-y-6">
           <Card title="Member photo">
             {photo && !String(m.photo_path).endsWith(".pdf") ? <img src={photo} alt={`Member photo of ${fullName}`} className="max-h-48 rounded" /> : <p className="text-gray-400">{photo ? <a href={photo} className="text-nf-blue underline">PDF</a> : "No photo"}</p>}
+            <PhotoCheck kind="member" id={id} path={m.photo_path} />
           </Card>
         </div>
       </div>
