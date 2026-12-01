@@ -205,3 +205,21 @@ html.nf-js [data-reveal]:not(.is-in) { opacity: 0; transform: translateY(18px); 
   .nf-lift:hover { transform: none; }
   html.nf-js [data-reveal], html.nf-js [data-reveal]:not(.is-in) { opacity: 1; transform: none; transition: none; animation: none; }
 }
+
+/* ---------- Buttons: pointer cursor, hover lift, press feedback ---------- */
+/* Tailwind's reset gives buttons the default arrow cursor; anything clickable should show a hand. */
+button:not(:disabled), [role="button"]:not([aria-disabled="true"]), summary, select:not(:disabled), input[type="checkbox"]:not(:disabled), input[type="radio"]:not(:disabled) { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+/* Staff console buttons: a small lift on hover and a press when clicked. */
+[data-ui="admin"] button:not(:disabled), .nf-press { transition: transform .12s ease, box-shadow .15s ease, background-color .15s ease, border-color .15s ease, color .15s ease; }
+[data-ui="admin"] button:not(:disabled):hover, .nf-press:not(:disabled):hover { box-shadow: 0 3px 10px -6px rgba(9,30,40,.35); }
+[data-ui="admin"] button:not(:disabled):active, .nf-press:not(:disabled):active { transform: translateY(1px) scale(.97); box-shadow: none; }
+/* The request note box grows with its text (where the browser supports it). */
+.nf-note { field-sizing: content; min-height: 4.5rem; max-height: 16rem; }
+/* Flash when an AI draft is dropped into the note box. */
+@keyframes nf-filled { 0% { background-color: #ede9fe; box-shadow: 0 0 0 3px rgba(139,92,246,.35); } 100% { background-color: #fff; box-shadow: 0 0 0 0 rgba(139,92,246,0); } }
+.nf-note.is-filled { animation: nf-filled .9s ease-out; }
+@media (prefers-reduced-motion: reduce) {
+  [data-ui="admin"] button:not(:disabled):active, .nf-press:not(:disabled):active { transform: none; }
+  .nf-note.is-filled { animation: none; }
+}
