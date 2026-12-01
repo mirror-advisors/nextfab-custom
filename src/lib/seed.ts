@@ -18,11 +18,11 @@ export const seed: Record<string, Record<string, unknown>[]> = {
   ],
   // Demo staff, one per role (mirrors supabase/migrations/0003_staff_admin.sql).
   staff: [
-    { email: "manager@nextfab.test", name: "Demo Manager", role: "manager", refund_limit: 100000, active: true },
-    { email: "memberservices@nextfab.test", name: "Demo Member Services", role: "member_services", refund_limit: 150, active: true },
-    { email: "frontdesk@nextfab.test", name: "Demo Front Desk", role: "front_desk", refund_limit: 0, active: true },
-    { email: "it@nextfab.test", name: "Demo IT", role: "it", refund_limit: 0, active: true },
-    { email: "readonly@nextfab.test", name: "Demo Read-only", role: "read_only", refund_limit: 0, active: true },
+    { email: "manager@nextfab.test", name: "Dana Whitaker", role: "manager", refund_limit: 100000, active: true },
+    { email: "memberservices@nextfab.test", name: "Riley Santos", role: "member_services", refund_limit: 150, active: true },
+    { email: "frontdesk@nextfab.test", name: "Sam Delgado", role: "front_desk", refund_limit: 0, active: true },
+    { email: "it@nextfab.test", name: "Jordan Lin", role: "it", refund_limit: 0, active: true },
+    { email: "readonly@nextfab.test", name: "Taylor Quinn", role: "read_only", refund_limit: 0, active: true },
   ],
   leads: [
     { first_name: "Jordan", last_name: "Rivera", email: "jordan.rivera@example.com", phone: "+1 215 555 0142", lead_status: "Tour Scheduled", lead_type: "Month-to-Month Membership", lead_source: "Instagram", lead_date: inDays(-3), tour_date: inDays(2), tour_guide: "Sam", lead_owner: "Member Services" },
