@@ -4,7 +4,7 @@
 //    the physics (sparks thrown off the hot spot, wood smoke rising and drifting), and the bed
 //    dims while the laser runs so the glow reads.
 //  - Done: glint, lift, confetti burst (CSS).
-//  - Then it's a thing you can play with: it tilts toward the pointer with a light glare,
+//  - Then it's a thing you can play with: it tilts toward the pointer,
 //    and you can drag it (or tap it, or use the button) to flip it over and see the back.
 // Reduced motion: the finished badge, no laser, no particles, flipping without the spin.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -167,8 +167,6 @@ export default function BadgeStage({ state, fullName, planLabel, role, since }: 
     const el = card.current!;
     const r = el.parentElement!.getBoundingClientRect();
     const px = (e.clientX - r.left) / r.width, py = (e.clientY - r.top) / r.height;
-    el.style.setProperty("--gx", `${(px * 100).toFixed(1)}%`);
-    el.style.setProperty("--gy", `${(py * 100).toFixed(1)}%`);
     const d = drag.current;
     if (d && d.id === e.pointerId) {
       const dx = e.clientX - d.x;
@@ -258,22 +256,10 @@ export default function BadgeStage({ state, fullName, planLabel, role, since }: 
               </>
             )}
             {state === "idle" && <span className="wl-idle absolute left-[7%] top-[9%] block h-2.5 w-2.5 rounded-full" />}
-            <span className="wl-glare pointer-events-none absolute inset-0 rounded-[16px]" />
           </div>
 
-          {/* Back: what's on the other side of a NextFab door badge. */}
-          <div className="wl-face wl-card wl-back">
-            <div className="wl-engrave-static absolute inset-0 flex flex-col items-center justify-center gap-[5%] p-[8%] pt-[12%] text-center">
-              <svg viewBox="0 0 48 48" className="w-[13%]" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" aria-hidden>
-                <path d="M16 30a10 10 0 0 1 0-12M10 35a18 18 0 0 1 0-22M22 26a4 4 0 0 1 0-4" />
-                <rect x="28" y="12" width="14" height="24" rx="3" />
-              </svg>
-              <p className="font-display text-[6.4cqw] font-semibold leading-none">Tap at the door reader</p>
-              <p className="max-w-[80%] text-[clamp(8px,3cqw,12px)] font-medium leading-snug">If found, please return to the NextFab front desk.</p>
-              <span className="mt-[2%] font-display text-[3.6cqw] font-semibold tracking-[.3em]">NEXTFAB</span>
-            </div>
-            <span className="wl-glare pointer-events-none absolute inset-0 rounded-[16px]" />
-          </div>
+          {/* Back: plain wood for now (what goes on the back isn't decided yet). */}
+          <div className="wl-face wl-card wl-back" />
         </div>
       </div>
 
