@@ -21,6 +21,8 @@ const OPTIONS: { key: string; label: string }[] = [
   { key: "pending", label: "Not paid" },
 ];
 
+const PLAN: Record<string, string> = { member: "Month-to-Month", confirming: "Month-to-Month", course: "Intro to Woodworking", group: "Drexel University Makers", subtenant: "Studio 4 Subtenants" };
+
 export default async function OnboardingDemo({ searchParams }: { searchParams: Promise<{ view?: string; name?: string; r?: string }> }) {
   const sp = await searchParams;
   const key = OPTIONS.some((o) => o.key === sp.view) ? String(sp.view) : "member";
@@ -54,9 +56,10 @@ export default async function OnboardingDemo({ searchParams }: { searchParams: P
       key={`${key}-${r}`}
       view={view}
       name={name}
+      fullName={`${name} Rivera`}
+      planLabel={PLAN[key] ?? "Month-to-Month"}
       email={DEMO_EMAIL}
       portalReady={mailConfigured() || codesOnScreen(DEMO_EMAIL)}
-      courseName="Intro to Woodworking"
       pending={key === "confirming" ? <DemoFlip to={href("member", r + 1)}><Confirming /></DemoFlip> : undefined}
       banner={banner}
     />
