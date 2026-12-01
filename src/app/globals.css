@@ -74,14 +74,14 @@ body {
 }
 
 /* Welcome page (/join/thank-you). One moment: the member's door badge is laser-engraved
-   in a laser bed. The laser rasters top to bottom (the head zips side to side on a moving
-   gantry) and the engraving appears behind it. Everything else just fades in. */
+   in a laser bed. A gantry moves down the card, the carriage zips side to side, a hot
+   spot throws sparks and leaves a burn glow, and the engraving appears behind it. When
+   it's done, a glint crosses the badge, it lifts off the bed and confetti bursts out. */
 .wl-bed {
-  background-color: #0d2531;
-  /* the honeycomb bed of a laser cutter, as a quiet dot grid */
-  background-image: radial-gradient(rgba(150, 228, 255, .09) 1.2px, transparent 1.6px);
+  background-color: #fff;
+  background-image: radial-gradient(rgba(9,30,40,.11) 1.1px, transparent 1.5px);
   background-size: 14px 14px;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.05), inset 0 -40px 80px -40px rgba(0,0,0,.45);
+  box-shadow: inset 0 0 0 1px #e1e9ee, 0 24px 50px -36px rgba(9,30,40,.35);
 }
 .wl-card {
   aspect-ratio: 1.586; /* ID-card proportions */
@@ -92,36 +92,57 @@ body {
     repeating-linear-gradient(91deg, rgba(122,78,28,.035) 0 1px, transparent 1px 7px),
     repeating-linear-gradient(89deg, rgba(122,78,28,.04) 0 2px, transparent 2px 31px),
     linear-gradient(165deg, #efdcb6 0%, #e4c899 55%, #ead2a6 100%);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.45), inset 0 0 0 1px rgba(150,104,52,.35), 0 22px 40px -22px rgba(0,0,0,.75);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.5), inset 0 0 0 1px rgba(150,104,52,.35), 0 16px 30px -16px rgba(60,38,12,.45);
 }
-/* lanyard slot cut through the card */
-.wl-card::before { content: ""; position: absolute; left: 50%; top: 5.5%; width: 15%; height: 4.2%; translate: -50% 0; border-radius: 99px; background: #0d2531; box-shadow: inset 0 1px 2px rgba(0,0,0,.6); }
+/* lanyard slot cut through the card (shows the white bed) */
+.wl-card::before { content: ""; position: absolute; left: 50%; top: 5.5%; width: 15%; height: 4.2%; translate: -50% 0; border-radius: 99px; background: #fff; box-shadow: inset 0 1px 2px rgba(60,38,12,.45); z-index: 1; }
 .wl-engrave { text-shadow: 0 0 .6px rgba(90,52,23,.6), 0 1px 0 rgba(255,240,210,.35); }
 .wl-ring { box-shadow: inset 0 0 0 2px #5a3417; }
-.wl-rail { background: linear-gradient(90deg, transparent, rgba(48,183,237,.55) 8%, rgba(48,183,237,.55) 92%, transparent); }
-.wl-head { left: 8%; background: #fff; box-shadow: 0 0 4px 2px #ffd29a, 0 0 14px 6px rgba(255,138,40,.55); }
-.wl-idle { background: #fff; box-shadow: 0 0 4px 2px #ffd29a, 0 0 14px 6px rgba(255,138,40,.5); animation: wl-idle 1.4s ease-in-out infinite; }
+
+/* gantry bar */
+.wl-rail { height: 6px; border-radius: 99px; z-index: 2; background: linear-gradient(#24414f, #091e28); box-shadow: 0 2px 6px rgba(9,30,40,.35); }
+/* the carriage riding on the bar */
+.wl-head { left: 6%; width: 22px; height: 14px; border-radius: 4px; background: linear-gradient(#30b7ed, #097ab3); box-shadow: 0 2px 6px rgba(9,30,40,.4); }
+/* white-hot laser spot just under the carriage */
+.wl-spot { top: 150% !important; width: 12px !important; height: 12px !important; background: #fff; box-shadow: 0 0 4px 3px #fff3c4, 0 0 14px 8px rgba(255,170,60,.9), 0 0 40px 18px rgba(255,110,20,.5); animation: wl-flicker .09s steps(2) infinite; }
+/* glow of fresh burn along the line being engraved */
+.wl-burnline { top: 210% !important; height: 10px !important; background: linear-gradient(90deg, transparent, rgba(255,120,30,.28) 15%, rgba(255,150,50,.38) 50%, rgba(255,120,30,.28) 85%, transparent); filter: blur(3px); }
+.wl-spark { position: absolute; left: 50%; top: 150%; width: 4px; height: 4px; border-radius: 99px; background: #ffd27a; box-shadow: 0 0 5px 2px rgba(255,150,40,.95); opacity: 0; animation: wl-spark .32s linear infinite; }
+.wl-idle { background: #fff; box-shadow: 0 0 3px 2px #fff3c4, 0 0 10px 5px rgba(255,170,60,.85), 0 0 24px 10px rgba(255,110,20,.4); animation: wl-idle 1.4s ease-in-out infinite; }
+.wl-sheen { background: linear-gradient(100deg, transparent, rgba(255,255,255,.75), transparent); transform: skewX(-18deg); opacity: 0; }
+.wl-burst { width: 0; height: 0; z-index: 5; }
+.wl-burst i { position: absolute; left: 0; top: 0; opacity: 0; animation: wl-burst 1.9s cubic-bezier(.15,.7,.3,1) both; animation-delay: calc(3.85s + var(--d, 0s)); }
 
 @keyframes wl-in { from { opacity: 0; } to { opacity: 1; } }
 @keyframes wl-raster { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0 0 0 0); } }
 @keyframes wl-gantry { from { top: 0; } to { top: 100%; } }
-@keyframes wl-zip { from { left: 8%; } to { left: calc(92% - 8px); } }
+@keyframes wl-zip { from { left: 6%; } to { left: calc(94% - 22px); } }
 @keyframes wl-off { to { opacity: 0; } }
-@keyframes wl-done { to { transform: translateY(-6px) rotate(-1.2deg); box-shadow: inset 0 1px 0 rgba(255,255,255,.45), inset 0 0 0 1px rgba(150,104,52,.35), 0 34px 50px -24px rgba(0,0,0,.85); } }
+@keyframes wl-spark { 0% { transform: translate(-50%,-50%); opacity: 1; } 100% { transform: translate(calc(-50% + var(--sx)), calc(-50% + var(--sy))) scale(.3); opacity: 0; } }
+@keyframes wl-sheen { 0% { left: -50%; opacity: 0; } 20% { opacity: 1; } 100% { left: 130%; opacity: 0; } }
+@keyframes wl-done { 0% { transform: none; } 40% { transform: translateY(-10px) rotate(-1.5deg) scale(1.03); } 100% { transform: translateY(-6px) rotate(-1.2deg); box-shadow: inset 0 1px 0 rgba(255,255,255,.5), inset 0 0 0 1px rgba(150,104,52,.35), 0 30px 44px -22px rgba(60,38,12,.55); } }
+@keyframes wl-burst {
+  0% { transform: translate(-50%,-50%) scale(.2); opacity: 0; }
+  6% { opacity: 1; }
+  55% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) rotate(var(--r)) scale(1); opacity: 1; }
+  100% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy) + 120px)) rotate(calc(var(--r) + 220deg)) scale(.9); opacity: 0; }
+}
+@keyframes wl-flicker { 50% { opacity: .82; } }
 @keyframes wl-idle { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
 
 .wl-in { animation: wl-in .7s ease-out both; }
 .wl-card { animation: wl-in .6s ease-out both; }
 /* 3s of engraving, starting once the card is in the bed */
 .wl-engrave { clip-path: inset(0 0 100% 0); animation: wl-raster 3s cubic-bezier(.4,0,.6,1) .7s forwards; }
-.wl-rail { opacity: 0; animation: wl-in .2s linear .6s forwards, wl-gantry 3s cubic-bezier(.4,0,.6,1) .7s forwards, wl-off .5s ease-in 3.8s forwards; }
+.wl-rail { opacity: 0; animation: wl-in .25s linear .45s forwards, wl-gantry 3s cubic-bezier(.4,0,.6,1) .7s forwards, wl-off .4s ease-in 3.75s forwards; }
 .wl-head { animation: wl-zip .19s linear .7s 16 alternate both; }
-.wl-card.is-engraving { animation: wl-in .6s ease-out both, wl-done .8s cubic-bezier(.2,.8,.2,1) 3.9s forwards; }
+.wl-sheen { animation: wl-sheen .9s ease-out 3.75s forwards; }
+.wl-card.is-engraving { animation: wl-in .6s ease-out both, wl-done .9s cubic-bezier(.2,.8,.2,1) 3.8s forwards; }
 
 @media (prefers-reduced-motion: reduce) {
   .wl-in, .wl-card, .wl-card.is-engraving { animation: none; }
   .wl-engrave { animation: none; clip-path: none; }
-  .wl-rail { display: none; }
+  .wl-rail, .wl-sheen-wrap, .wl-burst { display: none; }
   .wl-idle { animation: none; opacity: 1; }
 }
 

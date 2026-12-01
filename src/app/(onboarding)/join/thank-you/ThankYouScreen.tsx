@@ -43,10 +43,31 @@ function stepsFor(view: View, planLabel: string): Step[] {
   return [{ when: "Today", title: "Membership active", body: `${planLabel || "Your"} plan, starting today.`, done: true }, orientation, badge];
 }
 
+// Fixed positions (not random) so the server and browser render the same thing.
+const SPARKS = Array.from({ length: 8 }, (_, i) => {
+  const ang = (-150 + i * 17) * (Math.PI / 180); // a fan, mostly up and to the sides
+  const len = 14 + ((i * 7) % 5) * 5;
+  return { x: Math.round(Math.cos(ang) * len), y: Math.round(Math.sin(ang) * len), d: ((i * 0.37) % 1) * 0.3 };
+});
+const BURST = Array.from({ length: 44 }, (_, i) => {
+  const ang = ((i * 360) / 44 + ((i * 29) % 13)) * (Math.PI / 180);
+  const dist = 150 + ((i * 53) % 130);
+  return {
+    x: Math.round(Math.cos(ang) * dist * 1.35),
+    y: Math.round(Math.sin(ang) * dist * 0.85 - 40),
+    r: (i * 67) % 360,
+    c: ["#30b7ed", "#097ab3", "#96e4ff", "#e4c899", "#c99a5b", "#091e28"][i % 6],
+    w: i % 3 === 0 ? 7 : 6,
+    h: i % 3 === 0 ? 7 : 11,
+    round: i % 3 === 0,
+    d: ((i * 11) % 7) / 60,
+  };
+});
+
 /** The plywood badge in the laser bed. `engrave` plays the raster engraving; `idle` shows the laser waiting. */
 function LaserBed({ state, fullName, planLabel, role }: { state: "engrave" | "idle" | "blank"; fullName: string; planLabel: string; role: string }) {
   return (
-    <div className="wl-bed relative grid place-items-center overflow-hidden rounded-[28px] px-4 py-3 sm:px-6 sm:py-14" aria-hidden>
+    <div className="wl-bed relative grid place-items-center rounded-[28px] px-4 py-3 sm:px-6 sm:py-14" aria-hidden>
       <div className={`wl-card relative w-[min(250px,100%)] [container-type:inline-size] sm:w-[min(400px,100%)] ${state === "engrave" ? "is-engraving" : ""}`}>
         {state === "engrave" && (
           <>
@@ -66,11 +87,30 @@ function LaserBed({ state, fullName, planLabel, role }: { state: "engrave" | "id
                 <span>{role === "Student" ? "Enrolled" : "Member since"} {monthYear()}</span>
               </div>
             </div>
-            <div className="wl-rail absolute -inset-x-[8%] top-0 h-[2px]"><span className="wl-head absolute top-1/2 block h-2 w-2 -translate-y-1/2 rounded-full" /></div>
+            {/* Glint across the finished badge. */}
+            <span className="wl-sheen-wrap absolute inset-0 overflow-hidden rounded-[16px]"><span className="wl-sheen absolute inset-y-0 -left-1/2 w-1/3" /></span>
+            {/* The laser: a gantry bar that moves down, a carriage that zips across, a hot spot with sparks. */}
+            <div className="wl-rail absolute -inset-x-[9%] top-0">
+              <span className="wl-burnline absolute inset-x-[9%] top-1/2 h-3 -translate-y-1/2" />
+              <span className="wl-head absolute top-1/2 -translate-y-1/2">
+                <span className="wl-spot absolute left-1/2 top-1/2 block h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full" />
+                {SPARKS.map((sp, i) => (
+                  <i key={i} className="wl-spark" style={{ "--sx": `${sp.x}px`, "--sy": `${sp.y}px`, animationDelay: `${sp.d}s` } as React.CSSProperties} />
+                ))}
+              </span>
+            </div>
           </>
         )}
-        {state === "idle" && <span className="wl-idle absolute left-[7%] top-[9%] block h-2 w-2 rounded-full" />}
+        {state === "idle" && <span className="wl-idle absolute left-[7%] top-[9%] block h-2.5 w-2.5 rounded-full" />}
       </div>
+      {/* When the badge is done: a burst of confetti from the badge, in brand blues and wood tones. */}
+      {state === "engrave" && (
+        <div className="wl-burst pointer-events-none absolute left-1/2 top-1/2">
+          {BURST.map((b, i) => (
+            <i key={i} style={{ "--dx": `${b.x}px`, "--dy": `${b.y}px`, "--r": `${b.r}deg`, background: b.c, width: b.w, height: b.h, borderRadius: b.round ? 99 : 2, "--d": `${b.d}s` } as React.CSSProperties} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -120,7 +160,7 @@ export default function ThankYouScreen({ view, name, fullName, planLabel, email,
   const role = view === "course" ? "Student" : view === "subtenant" ? "Workshop" : "Member";
 
   return (
-    <div className="flex min-h-dvh flex-col bg-[#f5f8fa]">
+    <div className="flex min-h-dvh flex-col overflow-x-clip bg-white">
       <SiteHeader solid />
       <main className="relative flex flex-1 flex-col px-4 py-3 sm:px-6 sm:py-8">
         {banner && <div className="mx-auto mb-4 flex w-full max-w-6xl justify-center">{banner}</div>}
@@ -154,7 +194,7 @@ export default function ThankYouScreen({ view, name, fullName, planLabel, email,
                     {steps.map((s, i) => (
                       <li key={s.title} className={`relative grid grid-cols-[22px_1fr] gap-x-4 pb-3.5 last:pb-0 ${steps.length > 3 ? "sm:pb-3" : "sm:pb-4"}`}>
                         {i < steps.length - 1 && <span aria-hidden className="absolute bottom-0 left-[10px] top-[22px] w-px bg-[#c9d8e0]" />}
-                        <span aria-hidden className={`relative mt-[3px] grid h-[22px] w-[22px] place-items-center rounded-full ${s.done ? "bg-nf-blue text-white" : "border-2 border-[#9fb6c2] bg-[#f5f8fa]"}`}>
+                        <span aria-hidden className={`relative mt-[3px] grid h-[22px] w-[22px] place-items-center rounded-full ${s.done ? "bg-nf-blue text-white" : "border-2 border-[#9fb6c2] bg-white"}`}>
                           {s.done && <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 13l4 4L19 7" /></svg>}
                         </span>
                         <div>
