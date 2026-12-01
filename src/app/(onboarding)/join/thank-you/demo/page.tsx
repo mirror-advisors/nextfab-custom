@@ -10,7 +10,7 @@ import ThankYouScreen, { Confirming, niceName, type View } from "../ThankYouScre
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Onboarding demo | NextFab", robots: { index: false, follow: false } };
 
-const DEMO_EMAIL = "jo.demo@example.com";
+const DEMO_EMAIL = "jo.rivera@example.com"; // the portal demo member, so "Open my member portal" works end to end
 
 const OPTIONS: { key: string; label: string }[] = [
   { key: "member", label: "Member" },
