@@ -2,10 +2,11 @@
 // page (/join/thank-you/demo), so the demo always shows exactly what new members see.
 //
 // The one moment: the member's door badge being laser-engraved in a laser bed, the way
-// NextFab makes things. Everything else stays quiet: what happens next, as a short timeline
+// NextFab makes things (components/onboarding/BadgeStage). Everything else stays quiet: what happens next, as a short timeline
 // with real times, and one button to the member portal.
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
+import BadgeStage from "@/components/onboarding/BadgeStage";
 
 export const MEMBER_SERVICES = "member-services@nextfab.com";
 
@@ -18,7 +19,6 @@ export function niceName(v: unknown) {
   return s.toLowerCase().replace(/(^|[\s'-])(\p{L})/gu, (_, sep: string, c: string) => sep + c.toUpperCase());
 }
 
-const initials = (full: string) => full.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("");
 const monthYear = () => new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "America/New_York" }).format(new Date());
 
 type Step = { when: string; title: string; body?: React.ReactNode; done?: boolean };
@@ -41,78 +41,6 @@ function stepsFor(view: View, planLabel: string): Step[] {
       { ...badge, body: undefined },
     ];
   return [{ when: "Today", title: "Membership active", body: `${planLabel || "Your"} plan, starting today.`, done: true }, orientation, badge];
-}
-
-// Fixed positions (not random) so the server and browser render the same thing.
-const SPARKS = Array.from({ length: 8 }, (_, i) => {
-  const ang = (-150 + i * 17) * (Math.PI / 180); // a fan, mostly up and to the sides
-  const len = 14 + ((i * 7) % 5) * 5;
-  return { x: Math.round(Math.cos(ang) * len), y: Math.round(Math.sin(ang) * len), d: ((i * 0.37) % 1) * 0.3 };
-});
-const BURST = Array.from({ length: 44 }, (_, i) => {
-  const ang = ((i * 360) / 44 + ((i * 29) % 13)) * (Math.PI / 180);
-  const dist = 150 + ((i * 53) % 130);
-  return {
-    x: Math.round(Math.cos(ang) * dist * 1.35),
-    y: Math.round(Math.sin(ang) * dist * 0.85 - 40),
-    r: (i * 67) % 360,
-    c: ["#30b7ed", "#097ab3", "#96e4ff", "#e4c899", "#c99a5b", "#091e28"][i % 6],
-    w: i % 3 === 0 ? 7 : 6,
-    h: i % 3 === 0 ? 7 : 11,
-    round: i % 3 === 0,
-    d: ((i * 11) % 7) / 60,
-  };
-});
-
-/** The plywood badge in the laser bed. `engrave` plays the raster engraving; `idle` shows the laser waiting. */
-function LaserBed({ state, fullName, planLabel, role }: { state: "engrave" | "idle" | "blank"; fullName: string; planLabel: string; role: string }) {
-  return (
-    <div className="wl-bed relative grid place-items-center rounded-[28px] px-4 py-3 sm:px-6 sm:py-14" aria-hidden>
-      <div className={`wl-card relative w-[min(250px,100%)] [container-type:inline-size] sm:w-[min(400px,100%)] ${state === "engrave" ? "is-engraving" : ""}`}>
-        {state === "engrave" && (
-          <>
-            <div className="wl-engrave absolute inset-0 flex flex-col justify-between p-[7%] pt-[9%]">
-              <div className="flex items-baseline justify-between">
-                <span className="font-display text-[4.2cqw] font-semibold tracking-[.22em]">NEXTFAB</span>
-                <span className="text-[clamp(8px,3cqw,12px)] font-medium">{role}</span>
-              </div>
-              <div className="flex items-center gap-[5%]">
-                <span className="wl-ring grid aspect-square w-[18%] shrink-0 place-items-center rounded-full font-display text-[5.5cqw] font-semibold">{initials(fullName) || "NF"}</span>
-                <div className="min-w-0">
-                  <p className="truncate font-display text-[8cqw] font-semibold leading-none">{fullName}</p>
-                  <p className="mt-1.5 truncate text-[clamp(9px,3.5cqw,14px)] font-medium">{planLabel}</p>
-                </div>
-              </div>
-              <div className="flex items-end justify-between text-[clamp(8px,2.75cqw,11px)] font-medium">
-                <span>{role === "Student" ? "Enrolled" : "Member since"} {monthYear()}</span>
-              </div>
-            </div>
-            {/* Glint across the finished badge. */}
-            <span className="wl-sheen-wrap absolute inset-0 overflow-hidden rounded-[16px]"><span className="wl-sheen absolute inset-y-0 -left-1/2 w-1/3" /></span>
-            {/* The laser: a gantry bar that moves down, a carriage that zips across, a hot spot with sparks. */}
-            <div className="wl-rail absolute -inset-x-[9%] top-0">
-              <span className="wl-burnline absolute inset-x-[9%] top-1/2 h-3 -translate-y-1/2" />
-              <span className="wl-head absolute top-1/2 -translate-y-1/2">
-                <span className="wl-spot absolute left-1/2 top-1/2 block h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full" />
-                {SPARKS.map((sp, i) => (
-                  <i key={i} className="wl-spark" style={{ "--sx": `${sp.x}px`, "--sy": `${sp.y}px`, animationDelay: `${sp.d}s` } as React.CSSProperties} />
-                ))}
-              </span>
-            </div>
-          </>
-        )}
-        {state === "idle" && <span className="wl-idle absolute left-[7%] top-[9%] block h-2.5 w-2.5 rounded-full" />}
-      </div>
-      {/* When the badge is done: a burst of confetti from the badge, in brand blues and wood tones. */}
-      {state === "engrave" && (
-        <div className="wl-burst pointer-events-none absolute left-1/2 top-1/2">
-          {BURST.map((b, i) => (
-            <i key={i} style={{ "--dx": `${b.x}px`, "--dy": `${b.y}px`, "--r": `${b.r}deg`, background: b.c, width: b.w, height: b.h, borderRadius: b.round ? 99 : 2, "--d": `${b.d}s` } as React.CSSProperties} />
-          ))}
-        </div>
-      )}
-    </div>
-  );
 }
 
 /** Shown while Stripe is still finishing the payment. */
@@ -162,7 +90,7 @@ export default function ThankYouScreen({ view, name, fullName, planLabel, email,
   return (
     <div className="flex min-h-dvh flex-col overflow-x-clip bg-white">
       <SiteHeader solid />
-      <main className="relative flex flex-1 flex-col px-4 py-3 sm:px-6 sm:py-8">
+      <main className="relative flex flex-1 flex-col px-4 pb-2 pt-3 sm:px-6 sm:py-6">
         {banner && <div className="mx-auto mb-4 flex w-full max-w-6xl justify-center">{banner}</div>}
 
         {view === "unknown" ? (
@@ -172,10 +100,10 @@ export default function ThankYouScreen({ view, name, fullName, planLabel, email,
             <div className="mt-7"><Link href="/" className="nf-btn">Back to home</Link></div>
           </div>
         ) : (
-          <div className="mx-auto my-auto grid w-full max-w-6xl items-center gap-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] md:gap-12">
+          <div className="mx-auto my-auto grid w-full max-w-6xl items-center gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] md:gap-12">
             {/* The badge first on phones, beside the text on wider screens. */}
             <div className="wl-in md:order-2">
-              <LaserBed state={welcome ? "engrave" : pending ? "idle" : "blank"} fullName={fullName} planLabel={planLabel} role={role} />
+              <BadgeStage state={welcome ? "engrave" : pending ? "idle" : "blank"} fullName={fullName} planLabel={planLabel} role={role} since={`${role === "Student" ? "Enrolled" : "Member since"} ${monthYear()}`} />
             </div>
 
             <div className="md:order-1">
@@ -190,9 +118,9 @@ export default function ThankYouScreen({ view, name, fullName, planLabel, email,
                     {view === "course" ? "You're enrolled and your agreement is signed." : view === "member" ? "Your membership is active and your agreement is signed." : "Your agreement is signed. One quick check, then you're set."}{view !== "group" && view !== "subtenant" && <span className="hidden sm:inline"> Here&apos;s what happens next.</span>}
                   </p>
 
-                  <ol className="wl-in mt-4 sm:mt-6" style={{ animationDelay: ".45s" }}>
+                  <ol className="wl-in mt-4 sm:mt-5" style={{ animationDelay: ".45s" }}>
                     {steps.map((s, i) => (
-                      <li key={s.title} className={`relative grid grid-cols-[22px_1fr] gap-x-4 pb-3.5 last:pb-0 ${steps.length > 3 ? "sm:pb-3" : "sm:pb-4"}`}>
+                      <li key={s.title} className={`relative grid grid-cols-[22px_1fr] gap-x-4 pb-3 last:pb-0 ${steps.length > 3 ? "sm:pb-3" : "sm:pb-4"}`}>
                         {i < steps.length - 1 && <span aria-hidden className="absolute bottom-0 left-[10px] top-[22px] w-px bg-[#c9d8e0]" />}
                         <span aria-hidden className={`relative mt-[3px] grid h-[22px] w-[22px] place-items-center rounded-full ${s.done ? "bg-nf-blue text-white" : "border-2 border-[#9fb6c2] bg-white"}`}>
                           {s.done && <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 13l4 4L19 7" /></svg>}
@@ -207,12 +135,12 @@ export default function ThankYouScreen({ view, name, fullName, planLabel, email,
                     ))}
                   </ol>
 
-                  <div className="wl-in mt-4 sm:mt-7" style={{ animationDelay: ".6s" }}>
+                  <div className="wl-in mt-4 sm:mt-6" style={{ animationDelay: ".6s" }}>
                     <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
                       {portalReady ? <Link href="/portal/login" className="nf-btn">Open your member portal</Link> : <Link href="/" className="nf-btn">Back to home</Link>}
                       {view === "member" && <Link href="/join/junior" className="hidden font-medium text-nf-blue underline underline-offset-4 sm:inline">Add a junior member</Link>}
                     </div>
-                    <p className="mt-3 text-[13px] leading-5 text-[#5b6f7a]">
+                    <p className="mt-2.5 text-[13px] leading-5 text-[#5b6f7a]">
                       {portalReady ? <>Sign in with <span className="break-words font-medium text-nf-navy">{email}</span> to see your plan, card and requests. </> : <>Member sign-in by email is coming soon. </>}
                       {view === "member" && <span className="sm:hidden"><Link href="/join/junior" className="text-nf-blue underline underline-offset-4">Add a junior member</Link>. </span>}
                       Questions? <a className="text-nf-blue underline underline-offset-4" href={`mailto:${MEMBER_SERVICES}`}>Email Member Services</a>.
