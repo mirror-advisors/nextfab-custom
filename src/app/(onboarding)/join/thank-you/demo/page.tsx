@@ -13,12 +13,12 @@ export const metadata: Metadata = { title: "Onboarding demo | NextFab", robots: 
 const DEMO_EMAIL = "jo.demo@example.com";
 
 const OPTIONS: { key: string; label: string }[] = [
-  { key: "member", label: "New member" },
-  { key: "confirming", label: "Stripe still confirming" },
+  { key: "member", label: "Member" },
+  { key: "confirming", label: "Confirming → welcome" },
   { key: "course", label: "Course" },
   { key: "group", label: "Group" },
-  { key: "subtenant", label: "Workshop space" },
-  { key: "pending", label: "Not paid yet" },
+  { key: "subtenant", label: "Workshop" },
+  { key: "pending", label: "Not paid" },
 ];
 
 export default async function OnboardingDemo({ searchParams }: { searchParams: Promise<{ view?: string; name?: string; r?: string }> }) {
@@ -30,21 +30,21 @@ export default async function OnboardingDemo({ searchParams }: { searchParams: P
   const view: View = key === "confirming" ? "pending" : (key as View);
 
   const banner = (
-    <div className="relative z-20 mx-auto mb-6 max-w-xl rounded-xl border border-dashed border-nf-sky bg-white/90 p-3 text-sm shadow-sm">
-      <p className="mb-2 text-center text-xs font-semibold uppercase tracking-[.2em] text-nf-blue">Demo · sample data, no payment</p>
-      <div className="flex flex-wrap justify-center gap-1.5">
+    <div className="relative z-20 mb-4 w-fit max-w-full overflow-x-auto rounded-full border border-dashed border-nf-sky bg-white/90 p-1 text-xs shadow-sm">
+      <div className="flex w-max items-center gap-1">
+        <span className="px-2.5 font-semibold uppercase tracking-[.15em] text-nf-blue" title="Sample data, no payment, nothing saved">Demo</span>
         {OPTIONS.map((o) => (
           <Link
             key={o.key}
             href={href(o.key)}
             scroll={false}
             aria-current={o.key === key ? "page" : undefined}
-            className={`rounded-full border px-3 py-1 ${o.key === key ? "border-nf-blue bg-nf-blue text-white" : "border-[#cfe6f3] text-nf-navy hover:border-nf-blue"}`}
+            className={`whitespace-nowrap rounded-full border px-3 py-1 ${o.key === key ? "border-nf-blue bg-nf-blue text-white" : "border-[#cfe6f3] text-nf-navy hover:border-nf-blue"}`}
           >
             {o.label}
           </Link>
         ))}
-        <Link href={href(key, r + 1)} scroll={false} className="rounded-full border border-[#cfe6f3] px-3 py-1 text-nf-navy hover:border-nf-blue">↻ Replay</Link>
+        <Link href={href(key, r + 1)} scroll={false} className="whitespace-nowrap rounded-full border border-[#cfe6f3] px-3 py-1 text-nf-navy hover:border-nf-blue">↻ Replay</Link>
       </div>
     </div>
   );

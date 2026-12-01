@@ -17,8 +17,8 @@ export function niceName(v: unknown) {
 // Brand-coloured confetti. Positions are fixed so the page renders the same on the server.
 const CONFETTI = Array.from({ length: 30 }, (_, i) => ({
   left: (i * 37) % 100,
-  delay: ((i * 7) % 12) / 10,
-  duration: 2.6 + ((i * 13) % 10) / 10,
+  delay: ((i * 7) % 12) / 6,
+  duration: 4 + ((i * 13) % 10) / 6,
   rotate: (i * 47) % 360,
   color: ["#30b7ed", "#96e4ff", "#097ab3", "#f3c94b", "#ff8fa3"][i % 5],
   round: i % 3 === 0,
@@ -34,15 +34,15 @@ const Icon = {
 
 function Step({ n, icon, title, children, delay }: { n: number; icon: keyof typeof Icon; title: string; children: React.ReactNode; delay: number }) {
   return (
-    <li className="ty-rise flex gap-4 rounded-xl border border-[#dcecf5] bg-white p-4 text-left shadow-sm" style={{ animationDelay: `${delay}s` }}>
-      <span className="relative grid h-11 w-11 shrink-0 place-items-center rounded-full bg-nf-mist text-nf-blue">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{Icon[icon]}</svg>
+    // Phones: icon on the left, title and text beside it. Wider screens: the steps sit side by
+    // side as cards, icon and title on one line with the text underneath.
+    <li className="ty-rise grid grid-cols-[auto_1fr] content-start items-center gap-x-3.5 gap-y-1 rounded-xl border border-[#dcecf5] bg-white px-3.5 py-2.5 text-left shadow-sm md:gap-y-2.5 md:p-4" style={{ animationDelay: `${delay}s` }}>
+      <span className="relative row-span-2 grid h-10 w-10 shrink-0 place-items-center self-start rounded-full bg-nf-mist text-nf-blue md:row-span-1 md:self-center">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>{Icon[icon]}</svg>
         <span className="absolute -right-1 -top-1 grid h-5 w-5 place-items-center rounded-full bg-nf-sky text-[11px] font-semibold text-white">{n}</span>
       </span>
-      <div>
-        <p className="font-semibold text-nf-navy">{title}</p>
-        <div className="mt-0.5 text-sm leading-6 text-gray-600">{children}</div>
-      </div>
+      <p className="font-semibold leading-tight text-nf-navy">{title}</p>
+      <div className="text-[13px] leading-5 text-gray-600 md:col-span-2 md:text-sm">{children}</div>
     </li>
   );
 }
@@ -89,22 +89,25 @@ export default function ThankYouScreen({ view, name, email, portalReady, courseN
   /** Extra content above the card (the demo page's switcher). */
   banner?: React.ReactNode;
 }) {
+  const wave = <span className="ty-wave ml-2 inline-block" aria-hidden>👋</span>;
   const celebrate = view === "member" || view === "course" || view === "group" || view === "subtenant";
 
   const portalStep = (n: number, delay: number) => (
     <Step n={n} icon="portal" title="Your member portal" delay={delay}>
       {portalReady ? (
-        <>See your plan, update your card and send requests to Member Services. Sign in with <b className="text-nf-navy">{email}</b>.</>
+        <>Your plan, card and requests in one place. Sign in with <b className="break-words text-nf-navy">{email}</b>.</>
       ) : (
-        <>Your plan, card and requests in one place. Member sign-in by email is <b className="text-nf-navy">coming very soon</b>; we&apos;ll let you know.</>
+        <>Your plan, card and requests in one place. Sign-in by email is <b className="text-nf-navy">coming very soon</b>.</>
       )}
     </Step>
   );
 
+  // One screen, no footer: the header, then the card centred in whatever height is left.
+  // If a very small screen (or large text) can't fit it, the page scrolls rather than cutting it off.
   return (
-    <>
+    <div className="flex min-h-dvh flex-col">
       <SiteHeader solid />
-      <main className="nf-dots relative min-h-[75vh] overflow-hidden px-4 py-14 sm:py-20">
+      <main className="nf-dots relative flex flex-1 flex-col items-center justify-center overflow-hidden px-3 py-3 sm:px-4 sm:py-8">
         {banner}
         {celebrate && (
           <div aria-hidden className="ty-confetti pointer-events-none absolute inset-x-0 top-0 z-10 h-full">
@@ -117,7 +120,7 @@ export default function ThankYouScreen({ view, name, email, portalReady, courseN
           </div>
         )}
 
-        <div className="ty-pop relative mx-auto max-w-xl rounded-2xl bg-white/95 p-7 text-center shadow-xl backdrop-blur sm:p-10">
+        <div className={`ty-pop relative w-full ${celebrate ? "max-w-4xl" : "max-w-xl"} rounded-2xl bg-white/95 px-4 py-5 text-center shadow-xl backdrop-blur sm:px-10 sm:py-8`}>
           {view === "pending" && pending ? (
             pending
           ) : view === "pending" ? (
@@ -130,64 +133,67 @@ export default function ThankYouScreen({ view, name, email, portalReady, courseN
             </>
           ) : (
             <>
-              <div className="ty-badge mx-auto mb-5 grid h-20 w-20 place-items-center rounded-full bg-gradient-to-br from-nf-sky to-nf-blue text-white shadow-lg shadow-sky-200">
-                <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <div className="ty-badge mx-auto mb-3 grid h-14 w-14 sm:mb-4 sm:h-16 sm:w-16 place-items-center rounded-full bg-gradient-to-br from-nf-sky to-nf-blue text-white shadow-lg shadow-sky-200">
+                <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
                   <path className="ty-check" d="M5 13l4 4L19 7" />
                 </svg>
               </div>
-              <p className="ty-rise text-xs font-semibold uppercase tracking-[.25em] text-nf-blue" style={{ animationDelay: ".15s" }}>
+              <p className="ty-rise text-xs font-semibold uppercase tracking-[.25em] text-nf-blue" style={{ animationDelay: ".5s" }}>
                 {view === "course" ? "You're enrolled" : view === "member" ? "You're a member" : "You're in"}
               </p>
-              <h1 className="ty-rise mt-1 text-3xl font-medium sm:text-4xl" style={{ animationDelay: ".25s" }}>
-                Welcome to NextFab{name && `, ${name}`}! <span className="ty-wave inline-block" aria-hidden>👋</span>
+              <h1 className="ty-rise mt-1 text-2xl font-medium leading-tight sm:text-4xl" style={{ animationDelay: ".7s" }}>
+                {/* The wave stays on the same line as the name instead of wrapping on its own. */}
+                {name ? <>Welcome to NextFab, <span className="whitespace-nowrap">{name}!{wave}</span></> : <>Welcome to <span className="whitespace-nowrap">NextFab!{wave}</span></>}
               </h1>
-              <p className="ty-rise mt-3 leading-7 text-gray-600" style={{ animationDelay: ".35s" }}>
-                {view === "course" && <>You&apos;re signed up for <b className="text-nf-navy">{courseName || "your course"}</b>. Here&apos;s what happens next:</>}
-                {view === "member" && <>Your agreement is signed and your membership is active. Here&apos;s what happens next:</>}
-                {view === "group" && <>Your agreement is signed. Here&apos;s what happens next:</>}
-                {view === "subtenant" && <>Your agreement is signed. Here&apos;s what happens next:</>}
+              <p className="ty-rise mt-2 text-[15px] leading-6 text-gray-600 sm:text-base sm:leading-7" style={{ animationDelay: ".9s" }}>
+                {view === "course" && <>You&apos;re signed up for <b className="text-nf-navy">{courseName || "your course"}</b>.<span className="hidden sm:inline"> Here&apos;s what happens next:</span></>}
+                {view === "member" && <>Your agreement is signed and your membership is active.<span className="hidden sm:inline"> Here&apos;s what happens next:</span></>}
+                {view === "group" && <>Your agreement is signed.<span className="hidden sm:inline"> Here&apos;s what happens next:</span></>}
+                {view === "subtenant" && <>Your agreement is signed.<span className="hidden sm:inline"> Here&apos;s what happens next:</span></>}
               </p>
 
-              <ol className="mt-6 space-y-3">
+              <ol className={`mt-3 grid gap-2 sm:mt-5 sm:gap-2.5 ${view === "group" || view === "subtenant" ? "md:grid-cols-2 lg:grid-cols-4" : "md:grid-cols-3"}`}>
                 {view === "course" ? (
                   <>
-                    <Step n={1} icon="book" title="Your class schedule" delay={0.5}>Member Services will be in touch with your schedule and what to bring on day one.</Step>
-                    <Step n={2} icon="badge" title="Your badge" delay={0.65}>Pick it up at the front desk before your first class.</Step>
-                    {portalStep(3, 0.8)}
+                    <Step n={1} icon="book" title="Your class schedule" delay={1.2}>Member Services will be in touch with your schedule and what to bring on day one.</Step>
+                    <Step n={2} icon="badge" title="Your badge" delay={1.45}>Pick it up at the front desk before your first class.</Step>
+                    {portalStep(3, 1.7)}
                   </>
                 ) : (
                   <>
                     {(view === "group" || view === "subtenant") && (
-                      <Step n={1} icon="users" title={view === "group" ? "Quick group check" : "Quick check from our team"} delay={0.5}>
+                      <Step n={1} icon="users" title={view === "group" ? "Quick group check" : "Quick check from our team"} delay={1.2}>
                         {view === "group" ? "Member Services confirms you're part of your group. It usually takes a day." : "Member Services confirms your workshop details. It usually takes a day."}
                       </Step>
                     )}
-                    <Step n={view === "member" ? 1 : 2} icon="calendar" title="New Member Orientation" delay={view === "member" ? 0.5 : 0.65}>
-                      Member Services will contact you within 1 business day to book it. It&apos;s a friendly tour plus the safety basics, and it&apos;s needed before you use the shop.
+                    <Step n={view === "member" ? 1 : 2} icon="calendar" title="Your orientation" delay={view === "member" ? 1.2 : 1.45}>
+                      We&apos;ll reach out within 1 business day to book your tour and safety basics, needed before you use the shop.
                     </Step>
-                    <Step n={view === "member" ? 2 : 3} icon="badge" title="Your door badge" delay={view === "member" ? 0.65 : 0.8}>
+                    <Step n={view === "member" ? 2 : 3} icon="badge" title="Your door badge" delay={view === "member" ? 1.45 : 1.7}>
                       You&apos;ll pick it up at your orientation.
                     </Step>
-                    {portalStep(view === "member" ? 3 : 4, view === "member" ? 0.8 : 0.95)}
+                    {portalStep(view === "member" ? 3 : 4, view === "member" ? 1.7 : 1.95)}
                   </>
                 )}
               </ol>
 
-              <div className="ty-rise mt-7 flex flex-wrap justify-center gap-3" style={{ animationDelay: "1s" }}>
+              <div className="ty-rise mt-5 flex flex-wrap justify-center gap-3 sm:mt-6" style={{ animationDelay: "2.1s" }}>
                 {portalReady ? (
                   <Link href="/portal/login" className="nf-btn">Open my member portal →</Link>
                 ) : (
                   <Link href="/" className="nf-btn">Back to Home</Link>
                 )}
-                {view === "member" && <Link href="/join/junior" className="border border-nf-blue px-6 py-2.5 font-medium text-nf-blue">Add a Junior Member</Link>}
+                {/* One clear button on phones; the junior add-on moves to a text link below. */}
+                {view === "member" && <Link href="/join/junior" className="hidden border border-nf-blue px-6 py-2.5 font-medium text-nf-blue sm:inline-block">Add a Junior Member</Link>}
               </div>
-              <p className="ty-rise mt-5 text-xs text-gray-500" style={{ animationDelay: "1.1s" }}>
-                Questions? <a className="text-nf-blue underline" href={`mailto:${MEMBER_SERVICES}`}>{MEMBER_SERVICES}</a>
+              <p className="ty-rise mt-4 text-xs text-gray-500" style={{ animationDelay: "2.3s" }}>
+                {view === "member" && <><Link href="/join/junior" className="text-nf-blue underline sm:hidden">Add a Junior Member</Link><span className="sm:hidden"> · </span></>}
+                Questions? <a className="text-nf-blue underline" href={`mailto:${MEMBER_SERVICES}`}><span className="sm:hidden">Email us</span><span className="hidden sm:inline">{MEMBER_SERVICES}</span></a>
               </p>
             </>
           )}
         </div>
       </main>
-    </>
+    </div>
   );
 }
