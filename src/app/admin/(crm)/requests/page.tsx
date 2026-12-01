@@ -116,7 +116,8 @@ export default async function Requests({ searchParams }: { searchParams: Promise
               <form action={stay} className="mt-3 flex flex-wrap items-center gap-2">
                 <input type="hidden" name="id" value={r.id} />
                 <input type="hidden" name="idem" value={crypto.randomUUID()} />
-                <input name="note" maxLength={2000} aria-label="Note to the member" placeholder="Note to the member (needed to reject or ask)" className="nf-input min-w-64 flex-1 !py-1.5 text-sm" />
+                {/* A text area that grows with the note, so staff can read the whole thing before sending. */}
+                <textarea name="note" maxLength={2000} rows={3} aria-label="Note to the member" placeholder="Note to the member (needed to reject or ask)" className="nf-input nf-note w-full basis-full resize-y !py-2 text-sm leading-6" />
                 <button formAction={ask} className="rounded border border-gray-300 bg-white px-3 py-1.5 text-sm">Ask the member</button>
                 <button formAction={reject} className="rounded border border-gray-300 bg-white px-3 py-1.5 text-sm">Reject</button>
                 {r.type === "cancel" && Number(m?.hold_tags_out ?? 0) > 0 && can(me, "edit_members") && <button formAction={tags} className="rounded border border-amber-300 bg-amber-50 px-3 py-1.5 text-sm">Tags returned</button>}

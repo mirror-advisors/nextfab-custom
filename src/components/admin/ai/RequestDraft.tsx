@@ -16,7 +16,15 @@ export default function RequestDraft({ requestId, planLabels }: { requestId: str
     const form = ref.current?.closest("form");
     const note = form?.querySelector<HTMLInputElement | HTMLTextAreaElement>('[name="note"]');
     const flag = form?.querySelector<HTMLInputElement>('input[name="ai_draft"]');
-    if (note) { note.value = text; note.focus(); }
+    if (note) {
+      note.value = text;
+      note.focus();
+      note.setSelectionRange(text.length, text.length);
+      // Flash the box so it's clear the note landed there.
+      note.classList.remove("is-filled");
+      void note.offsetWidth;
+      note.classList.add("is-filled");
+    }
     if (flag) flag.value = "1";
   };
   const load = (fresh = false) => start(async () => {
@@ -29,7 +37,7 @@ export default function RequestDraft({ requestId, planLabels }: { requestId: str
       <input type="hidden" name="ai_draft" defaultValue="" />
       {!draft && (
         <span className="flex items-center gap-2">
-          <button type="button" disabled={pending} onClick={() => load()} className="rounded border border-violet-300 bg-violet-50 px-2.5 py-1 text-xs text-violet-800 disabled:opacity-60">{pending ? "Drafting…" : "✦ Draft a note"}</button>
+          <button type="button" disabled={pending} onClick={() => load()} className="nf-press rounded border border-violet-300 bg-violet-50 px-2.5 py-1 text-xs text-violet-800 hover:border-violet-400 hover:bg-violet-100 disabled:opacity-60">{pending ? "Drafting…" : "✦ Draft a note"}</button>
           {err && <span className="text-xs text-red-700">{err}</span>}
         </span>
       )}
@@ -41,9 +49,9 @@ export default function RequestDraft({ requestId, planLabels }: { requestId: str
             <button type="button" disabled={pending} onClick={() => load(true)} className="ml-auto text-xs text-nf-blue underline">{pending ? "Rewriting…" : "Rewrite"}</button>
           </span>
           <span className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => use(draft.value.approve_note)} className="rounded border border-gray-300 bg-white px-2.5 py-1 text-xs">Use approval note</button>
-            <button type="button" onClick={() => use(draft.value.ask_note)} className="rounded border border-gray-300 bg-white px-2.5 py-1 text-xs">Use question</button>
-            <button type="button" onClick={() => use(draft.value.reject_note)} className="rounded border border-gray-300 bg-white px-2.5 py-1 text-xs">Use rejection</button>
+            <button type="button" onClick={() => use(draft.value.approve_note)} className="nf-press rounded border border-gray-300 bg-white px-2.5 py-1 text-xs hover:border-violet-400 hover:bg-violet-50 hover:text-violet-900">Use approval note</button>
+            <button type="button" onClick={() => use(draft.value.ask_note)} className="nf-press rounded border border-gray-300 bg-white px-2.5 py-1 text-xs hover:border-violet-400 hover:bg-violet-50 hover:text-violet-900">Use question</button>
+            <button type="button" onClick={() => use(draft.value.reject_note)} className="nf-press rounded border border-gray-300 bg-white px-2.5 py-1 text-xs hover:border-violet-400 hover:bg-violet-50 hover:text-violet-900">Use rejection</button>
           </span>
           {draft.value.warning && <span className="mt-2 block rounded bg-amber-50 p-2 text-xs text-amber-900 ring-1 ring-amber-200">⚠ For staff: {draft.value.warning}</span>}
           {draft.value.offer.plan !== "none" && draft.value.offer.pitch && (
