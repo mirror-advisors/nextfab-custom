@@ -1,5 +1,12 @@
 @import "tailwindcss";
 
+:root {
+  /* Easing: one family for the whole app. ease-in-out for things that move from A to B
+     (page fades, the badge, reveals); ease-out only where it answers a pointer instantly. */
+  --ease-in-out: cubic-bezier(.65, 0, .35, 1);      /* easeInOutCubic */
+  --ease-in-out-soft: cubic-bezier(.45, 0, .55, 1); /* easeInOutQuad, for long or repeating moves */
+  --ease-out: cubic-bezier(.22, 1, .36, 1);          /* easeOutQuint */
+}
 @theme inline {
   --font-sans: var(--font-din), Helvetica, Arial, sans-serif;
   --font-display: var(--font-display-face), var(--font-din), sans-serif;
@@ -85,7 +92,7 @@ body {
   box-shadow: inset 0 0 0 1px #e1e9ee, 0 24px 50px -36px rgba(9,30,40,.35);
 }
 /* lights dim while the laser runs, so the glow reads */
-.wl-dim { background: radial-gradient(70% 70% at 50% 45%, rgba(9,30,40,.06), rgba(9,30,40,.22)); opacity: 0; animation: wl-dim 4.3s ease-in-out both; }
+.wl-dim { background: radial-gradient(70% 70% at 50% 45%, rgba(9,30,40,.06), rgba(9,30,40,.22)); opacity: 0; animation: wl-dim 4.3s var(--ease-in-out-soft) both; }
 
 .wl-3d { transform-style: preserve-3d; will-change: transform; }
 .wl-face { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
@@ -99,7 +106,7 @@ body {
     repeating-linear-gradient(89deg, rgba(122,78,28,.04) 0 2px, transparent 2px 31px),
     linear-gradient(165deg, #efdcb6 0%, #e4c899 55%, #ead2a6 100%);
   box-shadow: inset 0 1px 0 rgba(255,255,255,.5), inset 0 0 0 1px rgba(150,104,52,.35), 0 16px 30px -16px rgba(60,38,12,.45);
-  transition: box-shadow .3s ease;
+  transition: box-shadow .4s var(--ease-in-out);
 }
 .wl-back { background:
     radial-gradient(120% 60% at 70% 40%, rgba(255,246,226,.3), transparent 60%),
@@ -121,11 +128,9 @@ body {
 .wl-spot { top: 165% !important; width: 13px !important; height: 13px !important; background: #fff; box-shadow: 0 0 4px 3px #fff3c4, 0 0 16px 9px rgba(255,170,60,.9), 0 0 46px 22px rgba(255,110,20,.5); animation: wl-flicker .09s steps(2) infinite; }
 /* glow of fresh burn along the line being engraved */
 .wl-burnline { top: 230% !important; height: 12px !important; background: linear-gradient(90deg, transparent, rgba(255,120,30,.3) 15%, rgba(255,150,50,.42) 50%, rgba(255,120,30,.3) 85%, transparent); filter: blur(3px); }
-.wl-idle { background: #fff; box-shadow: 0 0 3px 2px #fff3c4, 0 0 10px 5px rgba(255,170,60,.85), 0 0 24px 10px rgba(255,110,20,.4); animation: wl-idle 1.4s ease-in-out infinite; }
+.wl-idle { background: #fff; box-shadow: 0 0 3px 2px #fff3c4, 0 0 10px 5px rgba(255,170,60,.85), 0 0 24px 10px rgba(255,110,20,.4); animation: wl-idle 1.4s var(--ease-in-out-soft) infinite; }
 .wl-sheen { background: linear-gradient(100deg, transparent, rgba(255,255,255,.8), transparent); transform: skewX(-18deg); opacity: 0; }
-.wl-burst { width: 0; height: 0; z-index: 5; }
-.wl-burst i { position: absolute; left: 0; top: 0; opacity: 0; animation: wl-burst 1.9s cubic-bezier(.15,.7,.3,1) both; animation-delay: calc(3.85s + var(--d, 0s)); }
-.wl-hint { opacity: 0; transition: opacity .5s ease, color .15s ease; }
+.wl-hint { opacity: 0; transition: opacity .6s var(--ease-in-out), color .2s var(--ease-in-out); }
 .wl-hint.is-ready { opacity: 1; }
 
 @keyframes wl-in { from { opacity: 0; } to { opacity: 1; } }
@@ -136,28 +141,22 @@ body {
 @keyframes wl-off { to { opacity: 0; } }
 @keyframes wl-flicker { 50% { opacity: .8; } }
 @keyframes wl-sheen { 0% { left: -50%; opacity: 0; } 20% { opacity: 1; } 100% { left: 130%; opacity: 0; } }
-@keyframes wl-lift { 0% { transform: none; } 40% { transform: translateY(-12px) rotate(-1.5deg) scale(1.04); } 100% { transform: translateY(-6px) rotate(-1.2deg); } }
-@keyframes wl-burst {
-  0% { transform: translate(-50%,-50%) scale(.2); opacity: 0; }
-  6% { opacity: 1; }
-  55% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) rotate(var(--r)) scale(1); opacity: 1; }
-  100% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy) + 120px)) rotate(calc(var(--r) + 220deg)) scale(.9); opacity: 0; }
-}
+@keyframes wl-lift { from { transform: none; } to { transform: translateY(-8px) rotate(-1.2deg); } }
 @keyframes wl-idle { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
 
-.wl-in { animation: wl-in .7s ease-out both; }
-.wl-lift { animation: wl-in .6s ease-out both; }
-.wl-lift.is-engraving { animation: wl-in .6s ease-out both, wl-lift .9s cubic-bezier(.2,.8,.2,1) 3.8s forwards; }
+.wl-in { animation: wl-in .8s var(--ease-in-out) both; }
+.wl-lift { animation: wl-in .8s var(--ease-in-out) both; }
+.wl-lift.is-engraving { animation: wl-in .8s var(--ease-in-out) both, wl-lift 1.1s var(--ease-in-out) 3.8s forwards; }
 /* 3s of engraving, starting once the card is in the bed */
-.wl-engrave { clip-path: inset(0 0 100% 0); animation: wl-raster 3s cubic-bezier(.4,0,.6,1) .7s forwards; }
-.wl-rail { opacity: 0; animation: wl-in .25s linear .45s forwards, wl-gantry 3s cubic-bezier(.4,0,.6,1) .7s forwards, wl-off .4s ease-in 3.75s forwards; }
-.wl-head { animation: wl-zip .19s linear .7s 16 alternate both; }
-.wl-sheen { animation: wl-sheen .9s ease-out 3.75s forwards; }
+.wl-engrave { clip-path: inset(0 0 100% 0); animation: wl-raster 3s var(--ease-in-out-soft) .7s forwards; }
+.wl-rail { opacity: 0; animation: wl-in .3s var(--ease-in-out) .4s forwards, wl-gantry 3s var(--ease-in-out-soft) .7s forwards, wl-off .45s var(--ease-in-out) 3.72s forwards; }
+.wl-head { animation: wl-zip .19s var(--ease-in-out-soft) .7s 16 alternate both; }
+.wl-sheen { animation: wl-sheen 1s var(--ease-in-out) 3.75s forwards; }
 
 @media (prefers-reduced-motion: reduce) {
   .wl-in, .wl-lift, .wl-lift.is-engraving { animation: none; }
   .wl-engrave { animation: none; clip-path: none; }
-  .wl-rail, .wl-sheen-wrap, .wl-burst, .wl-dim { display: none; }
+  .wl-rail, .wl-sheen-wrap, .wl-dim { display: none; }
   .wl-idle { animation: none; opacity: 1; }
   .wl-hint { opacity: 1; transition: none; }
 }
@@ -168,32 +167,32 @@ body {
   background: linear-gradient(90deg, #097ab3, #30b7ed 60%, #96e4ff); box-shadow: 0 0 10px rgba(48,183,237,.55);
   transform-origin: left; transform: scaleX(0); }
 .nf-progress.loading { opacity: 1; animation: nf-progress 10s cubic-bezier(.08,.8,.2,1) forwards; }
-.nf-progress.done { opacity: 0; transform: scaleX(1); transition: transform .2s ease-out, opacity .35s ease .15s; }
+.nf-progress.done { opacity: 0; transform: scaleX(1); transition: transform .25s var(--ease-in-out), opacity .35s var(--ease-in-out) .15s; }
 @keyframes nf-progress { 0% { transform: scaleX(0); } 12% { transform: scaleX(.4); } 100% { transform: scaleX(.94); } }
 
 /* Every page fades in (app/**/template.tsx). */
 @keyframes nf-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes nf-rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-.nf-page-in { animation: nf-fade .22s ease-out both; }
+.nf-page-in { animation: nf-fade .3s var(--ease-in-out) both; }
 
 /* Staff console: smoother controls, visible keyboard focus, rows that rise in. */
 [data-ui="admin"] a, [data-ui="admin"] button { transition: background-color .15s, border-color .15s, color .15s, box-shadow .15s, transform .1s, filter .15s; }
 [data-ui="admin"] button:not(:disabled):active { transform: scale(.97); }
 [data-ui="admin"] :focus-visible { outline: 2px solid #30b7ed; outline-offset: 2px; border-radius: 4px; }
-.nf-stagger > * { animation: nf-rise .32s ease-out both; }
+.nf-stagger > * { animation: nf-rise .4s var(--ease-in-out) both; }
 .nf-stagger > *:nth-child(2) { animation-delay: .03s; } .nf-stagger > *:nth-child(3) { animation-delay: .06s; }
 .nf-stagger > *:nth-child(4) { animation-delay: .09s; } .nf-stagger > *:nth-child(5) { animation-delay: .12s; }
 .nf-stagger > *:nth-child(6) { animation-delay: .15s; } .nf-stagger > *:nth-child(7) { animation-delay: .18s; }
 .nf-stagger > *:nth-child(n+8) { animation-delay: .2s; }
-.nf-lift { transition: transform .18s ease, box-shadow .18s ease, border-color .18s ease; }
+.nf-lift { transition: transform .25s var(--ease-in-out), box-shadow .25s var(--ease-in-out), border-color .25s var(--ease-in-out); }
 .nf-lift:hover { transform: translateY(-2px); box-shadow: 0 8px 22px -10px rgba(9,30,40,.25); }
 .nf-shimmer { background: linear-gradient(90deg, #eef2f5 0%, #f7f9fb 40%, #eef2f5 80%); background-size: 200% 100%; animation: nf-shimmer 1.2s linear infinite; }
 @keyframes nf-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 
 /* Home page: hero entrance, and sections that fade up as they scroll in (ScrollReveal). */
-.nf-hero-in { animation: nf-hero .9s cubic-bezier(.2,.7,.2,1) both; }
+.nf-hero-in { animation: nf-hero 1s var(--ease-in-out) both; }
 @keyframes nf-hero { from { opacity: 0; transform: translateY(22px); letter-spacing: .02em; } to { opacity: 1; transform: none; } }
-html.nf-js [data-reveal] { transition: opacity .7s ease, transform .7s cubic-bezier(.2,.7,.2,1); }
+html.nf-js [data-reveal] { transition: opacity .8s var(--ease-in-out), transform .8s var(--ease-in-out); }
 html.nf-js [data-reveal]:not(.is-in) { opacity: 0; transform: translateY(18px); animation: nf-reveal-fallback 0s 4s forwards; }
 @keyframes nf-reveal-fallback { to { opacity: 1; transform: none; } }
 .nf-btn { transition: filter .15s, transform .15s, box-shadow .2s; }
@@ -211,14 +210,14 @@ html.nf-js [data-reveal]:not(.is-in) { opacity: 0; transform: translateY(18px); 
 button:not(:disabled), [role="button"]:not([aria-disabled="true"]), summary, select:not(:disabled), input[type="checkbox"]:not(:disabled), input[type="radio"]:not(:disabled) { cursor: pointer; }
 button:disabled { cursor: not-allowed; }
 /* Staff console buttons: a small lift on hover and a press when clicked. */
-[data-ui="admin"] button:not(:disabled), .nf-press { transition: transform .12s ease, box-shadow .15s ease, background-color .15s ease, border-color .15s ease, color .15s ease; }
+[data-ui="admin"] button:not(:disabled), .nf-press { transition: transform .16s var(--ease-in-out), box-shadow .2s var(--ease-in-out), background-color .2s var(--ease-in-out), border-color .2s var(--ease-in-out), color .2s var(--ease-in-out); }
 [data-ui="admin"] button:not(:disabled):hover, .nf-press:not(:disabled):hover { box-shadow: 0 3px 10px -6px rgba(9,30,40,.35); }
 [data-ui="admin"] button:not(:disabled):active, .nf-press:not(:disabled):active { transform: translateY(1px) scale(.97); box-shadow: none; }
 /* The request note box grows with its text (where the browser supports it). */
 .nf-note { field-sizing: content; min-height: 4.5rem; max-height: 16rem; }
 /* Flash when an AI draft is dropped into the note box. */
 @keyframes nf-filled { 0% { background-color: #ede9fe; box-shadow: 0 0 0 3px rgba(139,92,246,.35); } 100% { background-color: #fff; box-shadow: 0 0 0 0 rgba(139,92,246,0); } }
-.nf-note.is-filled { animation: nf-filled .9s ease-out; }
+.nf-note.is-filled { animation: nf-filled 1s var(--ease-in-out); }
 @media (prefers-reduced-motion: reduce) {
   [data-ui="admin"] button:not(:disabled):active, .nf-press:not(:disabled):active { transform: none; }
   .nf-note.is-filled { animation: none; }

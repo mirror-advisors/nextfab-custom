@@ -3,29 +3,13 @@
 //  - Engraving: CSS runs the gantry, carriage and the engraving reveal; a canvas on top adds
 //    the physics (sparks thrown off the hot spot, wood smoke rising and drifting), and the bed
 //    dims while the laser runs so the glow reads.
-//  - Done: glint, lift, confetti burst (CSS).
+//  - Done: a glint crosses the badge and it lifts off the bed (CSS).
 //  - Then it's a thing you can play with: it tilts toward the pointer,
 //    and you can drag it (or tap it, or use the button) to flip it over and see the back.
 // Reduced motion: the finished badge, no laser, no particles, flipping without the spin.
 import { useCallback, useEffect, useRef, useState } from "react";
 
 const ENGRAVE_START = 700, ENGRAVE_END = 3720, DONE_AT = 4600; // ms, matching globals.css
-
-// Fixed positions (not random) so the server and browser render the same thing.
-const BURST = Array.from({ length: 44 }, (_, i) => {
-  const ang = ((i * 360) / 44 + ((i * 29) % 13)) * (Math.PI / 180);
-  const dist = 150 + ((i * 53) % 130);
-  return {
-    x: Math.round(Math.cos(ang) * dist * 1.35),
-    y: Math.round(Math.sin(ang) * dist * 0.85 - 40),
-    r: (i * 67) % 360,
-    c: ["#30b7ed", "#097ab3", "#96e4ff", "#e4c899", "#c99a5b", "#091e28"][i % 6],
-    w: i % 3 === 0 ? 7 : 6,
-    h: i % 3 === 0 ? 7 : 11,
-    round: i % 3 === 0,
-    d: ((i * 11) % 7) / 60,
-  };
-});
 
 const initials = (full: string) => full.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("");
 
@@ -148,14 +132,16 @@ export default function BadgeStage({ state, fullName, planLabel, role, since }: 
 
   useLaserFx(canvas, stage, state === "engrave" && !reduced);
 
-  const paint = useCallback((ry: number, rx: number, snap: boolean) => {
+  // snap: settle on a side (ease-in-out, like turning a card over by hand); hover: follow the
+  // pointer smoothly; drag: follow the finger exactly.
+  const paint = useCallback((ry: number, rx: number, mode: "snap" | "hover" | "drag") => {
     const el = card.current;
     if (!el) return;
-    el.style.transition = snap ? (reduced ? "none" : "transform .7s cubic-bezier(.2,1.5,.35,1)") : "transform .08s linear";
+    el.style.transition = reduced || mode === "drag" ? "none" : mode === "snap" ? "transform .8s var(--ease-in-out)" : "transform .45s var(--ease-out)";
     el.style.transform = `rotateX(${rx}deg) rotateY(${ry}deg)`;
   }, [reduced]);
 
-  useEffect(() => { paint(face, 0, true); }, [face, paint]);
+  useEffect(() => { paint(face, 0, "snap"); }, [face, paint]);
 
   const flip = () => {
     setFace((f) => (Math.round(f / 180) % 2 === 0 ? f + 180 : f - 180));
@@ -172,14 +158,14 @@ export default function BadgeStage({ state, fullName, planLabel, role, since }: 
       const dx = e.clientX - d.x;
       if (Math.abs(dx) > 4) d.moved = true;
       rot.current = { x: 0, y: d.start + dx * 0.55 };
-      paint(rot.current.y, 0, false);
+      paint(rot.current.y, 0, "drag");
       return;
     }
     if (e.pointerType !== "mouse") return;
     // Tilt toward the pointer (a few degrees), like holding the badge up to the light.
     const back = Math.round(face / 180) % 2 !== 0;
     rot.current = { x: (0.5 - py) * 12, y: face + (px - 0.5) * (back ? -16 : 16) };
-    paint(rot.current.y, rot.current.x, false);
+    paint(rot.current.y, rot.current.x, "hover");
   };
 
   const onDown = (e: React.PointerEvent) => {
@@ -197,17 +183,17 @@ export default function BadgeStage({ state, fullName, planLabel, role, since }: 
     if (!d.moved) return flip(); // a tap or click flips it
     const snapped = Math.round(rot.current.y / 180) * 180; // settle on the nearest side
     if (snapped !== face) { setFace(snapped); if ("vibrate" in navigator) navigator.vibrate?.(8); }
-    else paint(face, 0, true);
+    else paint(face, 0, "snap");
   };
 
   // The browser took the gesture (e.g. the page scrolled): put the badge back, no flip.
   const onCancel = () => {
     drag.current = null;
     card.current?.classList.remove("is-held");
-    paint(face, 0, true);
+    paint(face, 0, "snap");
   };
 
-  const onLeave = () => { if (!drag.current) paint(face, 0, true); };
+  const onLeave = () => { if (!drag.current) paint(face, 0, "snap"); };
 
   const showingBack = Math.round(face / 180) % 2 !== 0;
 
@@ -264,15 +250,6 @@ export default function BadgeStage({ state, fullName, planLabel, role, since }: 
       </div>
 
       {state === "engrave" && !reduced && <canvas ref={canvas} aria-hidden className="pointer-events-none absolute inset-0 z-[4] h-full w-full" />}
-
-      {/* When the badge is done: a burst of confetti from the badge, in brand blues and wood tones. */}
-      {state === "engrave" && (
-        <div aria-hidden className="wl-burst pointer-events-none absolute left-1/2 top-1/2">
-          {BURST.map((b, i) => (
-            <i key={i} style={{ "--dx": `${b.x}px`, "--dy": `${b.y}px`, "--r": `${b.r}deg`, background: b.c, width: b.w, height: b.h, borderRadius: b.round ? 99 : 2, "--d": `${b.d}s` } as React.CSSProperties} />
-          ))}
-        </div>
-      )}
 
       {state === "engrave" && (
         <button type="button" onClick={flip} disabled={!ready} className={`wl-hint absolute bottom-0.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-3 py-0.5 text-[11px] sm:bottom-4 sm:py-1 sm:text-[12px] font-medium text-[#4a5f6b] transition-colors hover:text-nf-blue focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nf-blue ${ready ? "is-ready" : ""}`}>
