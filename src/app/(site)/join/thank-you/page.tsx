@@ -4,6 +4,7 @@ import { db, type Row } from "@/lib/store";
 import { confirmCheckout } from "@/lib/integration";
 import { codesOnScreen } from "@/lib/portal-auth";
 import { mailConfigured } from "@/lib/mailer";
+import AutoRefresh from "@/components/AutoRefresh";
 
 export const dynamic = "force-dynamic";
 
@@ -60,10 +61,33 @@ function Step({ n, icon, title, children, delay }: { n: number; icon: keyof type
   );
 }
 
+function NotYet({ name, t }: { name: string; t?: string }) {
+  return (
+    <>
+      <div className="mx-auto mb-5 grid h-16 w-16 place-items-center rounded-full bg-amber-50 text-amber-600">
+        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg>
+      </div>
+      <h1 className="text-2xl font-medium sm:text-3xl">Almost there{name && `, ${name}`}!</h1>
+      <p className="mt-3 leading-7 text-gray-600">We haven&apos;t seen your payment come through yet. If you just paid, give it a minute and refresh. Your agreement is saved, so nothing is lost.</p>
+      <div className="mt-7 flex flex-wrap justify-center gap-3">
+        {t && <Link href={`/join/membership-sign-up?resume=${encodeURIComponent(t)}`} className="nf-btn">Finish payment</Link>}
+        <a href={`mailto:${MEMBER_SERVICES}`} className="border border-nf-blue px-6 py-2.5 font-medium text-nf-blue">Contact Member Services</a>
+      </div>
+    </>
+  );
+}
+
 export default async function ThankYou({ searchParams }: { searchParams: Promise<{ t?: string; session_id?: string }> }) {
   const { t, session_id } = await searchParams;
   const found = t ? await db.findOne("signups", { resume_token: t }) : null;
-  const s = found ? (await confirmCheckout(found.id, session_id).catch(() => found)) ?? found : null;
+  // Stripe sends people back at almost the same moment it finishes the payment, so the
+  // first check can be a moment early. Re-check briefly before deciding it isn't paid.
+  let s = found ? (await confirmCheckout(found.id, session_id).catch(() => found)) ?? found : null;
+  const backFromStripe = Boolean(s && session_id && session_id === s.stripe_session_id);
+  for (let i = 0; i < 3 && s && backFromStripe && s.status === "pending_payment"; i++) {
+    await new Promise((r) => setTimeout(r, 1200));
+    s = (await confirmCheckout(String(s.id), session_id).catch(() => s)) ?? s;
+  }
   const member = s?.member_id ? await db.get("members", String(s.member_id)).catch(() => null) : null;
   const view = viewFor(s, member);
   const name = s ? niceName(s.preferred_name || s.first_name) : "";
@@ -98,18 +122,21 @@ export default async function ThankYou({ searchParams }: { searchParams: Promise
         )}
 
         <div className="ty-pop relative mx-auto max-w-xl rounded-2xl bg-white/95 p-7 text-center shadow-xl backdrop-blur sm:p-10">
-          {view === "pending" ? (
-            <>
-              <div className="mx-auto mb-5 grid h-16 w-16 place-items-center rounded-full bg-amber-50 text-amber-600">
-                <svg className="ty-spin" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden><path d="M12 3a9 9 0 1 0 9 9" /></svg>
-              </div>
-              <h1 className="text-2xl font-medium sm:text-3xl">Almost there{name && `, ${name}`}!</h1>
-              <p className="mt-3 leading-7 text-gray-600">We haven&apos;t seen your payment come through yet. If you just paid, give it a minute and refresh. Your agreement is saved, so nothing is lost.</p>
-              <div className="mt-7 flex flex-wrap justify-center gap-3">
-                {t && <Link href={`/join/membership-sign-up?resume=${encodeURIComponent(t)}`} className="nf-btn">Finish payment</Link>}
-                <a href={`mailto:${MEMBER_SERVICES}`} className="border border-nf-blue px-6 py-2.5 font-medium text-nf-blue">Contact Member Services</a>
-              </div>
-            </>
+          {view === "pending" && backFromStripe ? (
+            <AutoRefresh
+              waiting={
+                <div role="status">
+                  <div className="mx-auto mb-5 grid h-16 w-16 place-items-center rounded-full bg-nf-mist text-nf-blue">
+                    <svg className="ty-spin" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden><path d="M12 3a9 9 0 1 0 9 9" /></svg>
+                  </div>
+                  <h1 className="text-2xl font-medium sm:text-3xl">Confirming your payment…</h1>
+                  <p className="mt-3 leading-7 text-gray-600">Stripe is finishing up. This usually takes a few seconds, and this page updates by itself.</p>
+                </div>
+              }
+              fallback={<NotYet name={name} t={t} />}
+            />
+          ) : view === "pending" ? (
+            <NotYet name={name} t={t} />
           ) : view === "unknown" ? (
             <>
               <h1 className="text-2xl font-medium sm:text-3xl">Thanks for joining NextFab!</h1>
