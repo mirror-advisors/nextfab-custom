@@ -61,7 +61,7 @@ const chloe = await id("chloe.adams@example.com"), ben = await id("benjamin.lee@
 if (!(await openReq(chloe, "cancel")))
   must(await sb.from("member_requests").insert({ member_id: chloe, type: "cancel", status: "open", source: "portal", reason: "Not using it enough", note: "Busy season at work, I'll come back in the spring.", created_at: daysAgo(1, 14) }), "cancel request");
 if (!(await openReq(ben, "plan_change")))
-  must(await sb.from("member_requests").insert({ member_id: ben, type: "plan_change", status: "open", source: "staff", created_by_name: "Demo Front Desk", note: "Asked at the front desk to switch to the annual plan to save money.", details: { plan: "plan_annual", addons: [] }, created_at: daysAgo(0, 13) }), "plan request");
+  must(await sb.from("member_requests").insert({ member_id: ben, type: "plan_change", status: "open", source: "staff", created_by_name: "Sam Delgado", note: "Asked at the front desk to switch to the annual plan to save money.", details: { plan: "plan_annual", addons: [] }, created_at: daysAgo(0, 13) }), "plan request");
 if (!must(await sb.from("access24_requests").select("id").eq("member_id", henry), "access24").length)
   must(await sb.from("access24_requests").insert({ member_id: henry, status: "Requested", reason: "Prototyping furniture for a client after work hours", uses_hazmat: false, uses_compressed_gas: true, uses_paint_booth: false, coi_end_date: "2027-09-30", agreed_rules_at: daysAgo(1, 16), rules_version: "2026-01", created_at: daysAgo(1, 16) }), "access24 request");
 
@@ -77,8 +77,8 @@ if (!must(await sb.from("signups").select("id").eq("email", "nora.white@example.
 
 // ---------- 3. Leads (tour bookings and enquiries) ----------
 const LEADS = [
-  { first_name: "Samuel", last_name: "Reed", email: "samuel.reed@example.com", phone: "(215) 555-0121", lead_status: "Tour Scheduled", lead_source: "Website tour form", tour_date: "2026-12-04", tour_guide: "Demo Front Desk", lead_date: dateAgo(3), notes: "Interested in the wood shop and CNC router." },
-  { first_name: "Amara", last_name: "Diallo", email: "amara.diallo@example.com", phone: "(267) 555-0122", lead_status: "Tour Completed", lead_source: "Instagram", tour_date: dateAgo(5), tour_guide: "Demo Member Services", lead_date: dateAgo(10), notes: "Jewelry maker, asked about the student discount." },
+  { first_name: "Samuel", last_name: "Reed", email: "samuel.reed@example.com", phone: "(215) 555-0121", lead_status: "Tour Scheduled", lead_source: "Website tour form", tour_date: "2026-12-04", tour_guide: "Sam Delgado", lead_date: dateAgo(3), notes: "Interested in the wood shop and CNC router." },
+  { first_name: "Amara", last_name: "Diallo", email: "amara.diallo@example.com", phone: "(267) 555-0122", lead_status: "Tour Completed", lead_source: "Instagram", tour_date: dateAgo(5), tour_guide: "Riley Santos", lead_date: dateAgo(10), notes: "Jewelry maker, asked about the student discount." },
   { first_name: "Peter", last_name: "Novak", email: "peter.novak@example.com", phone: "(215) 555-0123", lead_status: "Contact Us Form", lead_source: "Contact Us Form", lead_date: dateAgo(1), notes: "Small business owner, wants to know about workshop space." },
 ];
 for (const l of LEADS) {

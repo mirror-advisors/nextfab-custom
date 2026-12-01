@@ -22,10 +22,14 @@
 import crypto from "crypto";
 import { db, DuplicateError } from "./store";
 
-const MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
+// Flash-Lite first: on the current (free-tier) Gemini key it answers in 1-3s, while the
+// bigger Flash models mostly refuse with "high demand" and Pro needs a paid plan. Quality
+// comes from tight prompts plus check(): every answer is checked by code and sent back
+// once with the problems listed. With a paid key, set GEMINI_MODEL to a bigger model.
+const MODEL = process.env.GEMINI_MODEL || "gemini-3.5-flash-lite";
 const ENDPOINT = (m: string) => `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`;
 // Bump when a prompt changes, so old saved answers aren't reused.
-const PROMPT_VERSION = "7";
+const PROMPT_VERSION = "8";
 
 const DAILY_LIMIT = Math.max(0, Number(process.env.AI_DAILY_LIMIT ?? 300) || 0);
 const MAX_TEXT_CHARS = 40_000;
@@ -85,11 +89,13 @@ Rules:
 - You only suggest. A staff member decides and does everything. Never say an action has been taken.
 - Never promise refunds, discounts, exceptions or dates that aren't in the facts.
 - Never include links, phone numbers or card numbers in anything written to a member.
-- In anything written to a member, write dates like "May 30, 2027" and never mention internal systems (Stripe, CRM, Supabase, the console). Say "your membership", "your payment", "your card".`;
+- In anything written to a member, write dates like "May 30, 2027" (no leading zero on the day) and never mention internal systems or staff words (Stripe, CRM, Supabase, the console, "record", "subscription", "status"). Say "your membership", "your payment", "your card".
+- People's pronouns are never in the facts. Refer to a member by first name, or by "they", never "he", "she", "his" or "her".
+- Before answering, re-read the facts and check every sentence against them. A sentence that isn't backed by the facts must go.`;
 
 // Tried in order when the main model is busy (503/429) or slow, so a Gemini load spike
 // doesn't leave staff without an answer.
-const FALLBACKS = (process.env.GEMINI_FALLBACK_MODELS ?? "gemini-3.5-flash-lite,gemini-3-flash-preview").split(",").map((s) => s.trim()).filter(Boolean);
+const FALLBACKS = (process.env.GEMINI_FALLBACK_MODELS ?? "gemini-3.1-flash-lite,gemini-3.8-flash").split(",").map((s) => s.trim()).filter(Boolean);
 
 function nyMidnightIso() {
   const ny = new Date(new Date().toLocaleString("en-US", { timeZone: "America/New_York" }));
@@ -103,7 +109,43 @@ export async function callsToday() {
   return db.countSince("ai_calls", nyMidnightIso());
 }
 
-export async function generate<T>(opts: { kind: string; task: string; parts: Part[]; schema: Schema; timeoutMs?: number }): Promise<T & { _model?: string }> {
+type GenOpts<T> = {
+  kind: string; task: string; parts: Part[]; schema: Schema; timeoutMs?: number;
+  /** Code checks on the answer. Any problems found are sent back once for a corrected answer. */
+  check?: (out: T) => string[];
+};
+
+export async function generate<T>(opts: GenOpts<T>): Promise<T & { _model?: string }> {
+  const first = await generateOnce<T>(opts);
+  const problems = opts.check ? safeCheck(opts.check, first) : [];
+  if (process.env.AI_DEBUG) console.info(`[ai] ${opts.kind}: first answer ${problems.length ? `has ${problems.length} problem(s), retrying: ${problems.join(" | ")}` : "passed the checks"}`);
+  if (!problems.length) return first;
+  const { _model, ...answer } = first as T & { _model?: string };
+  void _model;
+  try {
+    const second = await generateOnce<T>({
+      ...opts,
+      parts: [...opts.parts, { text: `Your previous answer (JSON):\n${JSON.stringify(answer)}\n\nIt has these problems:\n${problems.map((p) => `- ${p}`).join("\n")}\n\nReturn the whole answer again with every problem fixed. Keep everything that was already right.` }],
+    });
+    const left = safeCheck(opts.check!, second);
+    if (left.length) console.warn(`[ai] ${opts.kind}: still has problems after a retry`, left);
+    // Keep whichever answer has fewer problems.
+    return left.length <= problems.length ? second : first;
+  } catch (err) {
+    console.warn(`[ai] ${opts.kind}: retry failed, keeping the first answer`, (err as Error).message);
+    return first;
+  }
+}
+
+function safeCheck<T>(check: (out: T) => string[], out: T) {
+  try {
+    return check(out);
+  } catch {
+    return [];
+  }
+}
+
+async function generateOnce<T>(opts: GenOpts<T>): Promise<T & { _model?: string }> {
   if (!aiEnabled()) throw new AiError("AI is switched off.");
   const textChars = opts.task.length + opts.parts.reduce((n, p) => n + ("text" in p ? p.text.length : 0), 0);
   const fileBytes = opts.parts.reduce((n, p) => n + ("inline_data" in p ? Math.floor((p.inline_data.data.length * 3) / 4) : 0), 0);
@@ -115,12 +157,12 @@ export async function generate<T>(opts: { kind: string; task: string; parts: Par
   const models = [MODEL, ...FALLBACKS.filter((m) => m !== MODEL)];
   let last: AiError = new AiError("No AI model answered.");
   try {
-    // The main model sometimes hangs rather than saying it's busy. For text, give it 9s and
-    // then move on to the backup, instead of making staff wait the full 18s every time.
-    const firstWait = fileBytes > 0 ? 18_000 : 9_000;
+    // A model sometimes hangs rather than saying it's busy. For text, give each one 10s and
+    // then move on, instead of making staff wait.
+    const firstWait = fileBytes > 0 ? 18_000 : 10_000;
     for (const [i, m] of models.entries()) {
       try {
-        const out = await generateWith<T>(m, { ...opts, timeoutMs: opts.timeoutMs ?? (i === 0 ? firstWait : 18_000) });
+        const out = await generateWith<T>(m, { ...opts, timeoutMs: opts.timeoutMs ?? (i === 0 ? firstWait : fileBytes > 0 ? 18_000 : 10_000) });
         await logCall(opts.kind, m, true, textChars + fileBytes);
         return Object.assign(out as object, { _model: m }) as T & { _model?: string };
       } catch (err) {
@@ -140,7 +182,7 @@ async function logCall(kind: string, model: string, ok: boolean, size: number) {
   await db.rawInsert("ai_calls", { kind, model, ok, input_size: size }).catch((err) => console.error("[ai] couldn't count call", err));
 }
 
-async function generateWith<T>(model: string, opts: { task: string; parts: Part[]; schema: Schema; timeoutMs?: number }): Promise<T> {
+async function generateWith<T>(model: string, opts: GenOpts<T>): Promise<T> {
   const key = process.env.GEMINI_API_KEY!;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 18_000);

@@ -58,6 +58,11 @@ async function Brief({ name }: { name: string }) {
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                   <Link href={d.refs[0].href} className="mr-1 text-sm font-medium text-nf-blue">{ACTION[d.refs[0].kind] ?? "Open"} →</Link>
                   {d.refs.map((s) => <Link key={s.key} href={s.href} className="rounded border border-gray-200 bg-white px-1.5 py-0.5 text-xs text-gray-600 hover:border-nf-sky">{s.label}</Link>)}
+                  {/* The AI cites at most 4; the rest of the group is in Needs attention. */}
+                  {(() => {
+                    const more = (groups.get(d.refs[0].kind)?.length ?? 0) - d.refs.filter((s) => s.kind === d.refs[0].kind).length;
+                    return more > 0 ? <Link href="/admin/inbox" className="text-xs text-gray-500 underline hover:text-nf-blue">+{more} more</Link> : null;
+                  })()}
                 </div>
               </div>
             </li>

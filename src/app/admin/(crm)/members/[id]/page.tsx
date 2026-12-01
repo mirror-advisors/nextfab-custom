@@ -18,7 +18,7 @@ import { createRequest, CANCEL_REASONS, PLAN_CHOICES, ADDON_CHOICES, REQUEST_LAB
 import CopyLink from "@/components/admin/CopyLink";
 import { Badge, Card, DL, PageHead, fmtDate, fmtDateTime, statusTone } from "@/components/admin/ui";
 import { MemberBriefPanel, PhotoCheck } from "@/components/admin/ai/Panels";
-import { memberFacts } from "@/lib/ai-features";
+import { memberFacts, closedDiscountChecks } from "@/lib/ai-features";
 import { ago, signupState } from "@/lib/unpaid";
 
 // AI panels stream in after the page; give them time to answer.
@@ -284,7 +284,7 @@ export default async function MemberDetail({ params, searchParams }: { params: P
       </div>
 
       <div className="mb-6">
-        <MemberBriefPanel memberId={id} email={String(m.email ?? "")} facts={memberFacts({ m, bill, requests, signups, access24, log, group, refundRequests })} />
+        <MemberBriefPanel memberId={id} email={String(m.email ?? "")} facts={memberFacts({ m, bill, requests, signups, access24, log, group, refundRequests, closedChecks: await closedDiscountChecks(signups) })} />
       </div>
 
       <div className="grid gap-6 xl:grid-cols-[1fr_1fr_320px] [&>*]:min-w-0">
