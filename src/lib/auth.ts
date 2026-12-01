@@ -43,12 +43,12 @@ export const ROLES: Record<Role, string> = {
 export type Perm =
   | "inbox" | "view_members" | "edit_members" | "create_records" | "retry_signup" | "send_links"
   | "view_payments" | "refund" | "coupons" | "approve_requests" | "approve_access24"
-  | "reports" | "view_revenue" | "manage_staff";
+  | "reports" | "view_revenue" | "manage_staff" | "edit_website";
 
 const PERMS: Record<Role, Perm[]> = {
   front_desk: ["inbox", "view_members", "edit_members", "create_records", "send_links"],
-  member_services: ["inbox", "view_members", "edit_members", "create_records", "retry_signup", "send_links", "view_payments", "refund", "approve_requests", "reports"],
-  manager: ["inbox", "view_members", "edit_members", "create_records", "retry_signup", "send_links", "view_payments", "refund", "coupons", "approve_requests", "approve_access24", "reports", "view_revenue", "manage_staff"],
+  member_services: ["inbox", "view_members", "edit_members", "create_records", "retry_signup", "send_links", "view_payments", "refund", "approve_requests", "reports", "edit_website"],
+  manager: ["inbox", "view_members", "edit_members", "create_records", "retry_signup", "send_links", "view_payments", "refund", "coupons", "approve_requests", "approve_access24", "reports", "view_revenue", "manage_staff", "edit_website"],
   it: ["view_members"],
   read_only: ["reports", "view_revenue"],
 };

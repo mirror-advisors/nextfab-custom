@@ -25,7 +25,8 @@ export type Table =
   | "member_requests"
   | "ai_notes"
   | "ai_calls"
-  | "portal_login_codes";
+  | "portal_login_codes"
+  | "site_banner";
 
 type ListOpts = { eq?: Record<string, unknown>; order?: string; ascending?: boolean; limit?: number };
 

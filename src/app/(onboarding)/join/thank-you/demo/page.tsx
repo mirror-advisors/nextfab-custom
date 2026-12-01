@@ -10,7 +10,7 @@ import ThankYouScreen, { Confirming, niceName, type View } from "../ThankYouScre
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "Onboarding demo | NextFab", robots: { index: false, follow: false } };
 
-const DEMO_EMAIL = "jo.demo@example.com";
+const DEMO_EMAIL = "jo.rivera@example.com"; // the portal demo member, so "Open my member portal" works end to end
 
 const OPTIONS: { key: string; label: string }[] = [
   { key: "member", label: "Member" },
@@ -20,6 +20,8 @@ const OPTIONS: { key: string; label: string }[] = [
   { key: "subtenant", label: "Workshop" },
   { key: "pending", label: "Not paid" },
 ];
+
+const PLAN: Record<string, string> = { member: "Month-to-Month", confirming: "Month-to-Month", course: "Intro to Woodworking", group: "Drexel University Makers", subtenant: "Studio 4 Subtenants" };
 
 export default async function OnboardingDemo({ searchParams }: { searchParams: Promise<{ view?: string; name?: string; r?: string }> }) {
   const sp = await searchParams;
@@ -54,9 +56,10 @@ export default async function OnboardingDemo({ searchParams }: { searchParams: P
       key={`${key}-${r}`}
       view={view}
       name={name}
+      fullName={`${name} Rivera`}
+      planLabel={PLAN[key] ?? "Month-to-Month"}
       email={DEMO_EMAIL}
       portalReady={mailConfigured() || codesOnScreen(DEMO_EMAIL)}
-      courseName="Intro to Woodworking"
       pending={key === "confirming" ? <DemoFlip to={href("member", r + 1)}><Confirming /></DemoFlip> : undefined}
       banner={banner}
     />

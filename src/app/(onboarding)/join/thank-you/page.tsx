@@ -28,17 +28,25 @@ export default async function ThankYou({ searchParams }: { searchParams: Promise
     s = (await confirmCheckout(String(s.id), session_id).catch(() => s)) ?? s;
   }
   const member = s?.member_id ? await db.get("members", String(s.member_id)).catch(() => null) : null;
+  const group = s?.group_id ? await db.get("groups", String(s.group_id)).catch(() => null) : null;
+  const view = viewFor(s, member);
   const name = s ? niceName(s.preferred_name || s.first_name) : "";
+  const fullName = s ? [name, niceName(s.last_name)].filter(Boolean).join(" ") : "";
   const email = String(s?.email ?? "");
+  // What the badge says under the name: the course, the group, or the plan.
+  const planLabel = view === "course" ? String(s?.course_name ?? "Maker Series course")
+    : view === "group" || view === "subtenant" ? String(group?.name ?? "Your group")
+    : String(member?.membership_type ?? "Membership");
 
   return (
     <ThankYouScreen
-      view={viewFor(s, member)}
+      view={view}
       name={name}
+      fullName={fullName}
+      planLabel={planLabel}
       email={email}
       // The portal link only promises sign-in where it actually works today.
       portalReady={Boolean(email) && (mailConfigured() || codesOnScreen(email))}
-      courseName={s?.course_name ? String(s.course_name) : undefined}
       t={t}
       pending={backFromStripe ? <AutoRefresh waiting={<Confirming />} fallback={<NotYet name={name} t={t} />} /> : undefined}
     />

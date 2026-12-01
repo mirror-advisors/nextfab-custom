@@ -22,6 +22,7 @@ const NAV: [string, string, Perm | null][] = [
   ["Groups", "/admin/groups", "view_members"],
   ["24-Hour Access", "/admin/access24", "view_members"],
   ["Maker Series", "/admin/courses", "view_members"],
+  ["Website banner", "/admin/website", "edit_website"],
   ["Reports", "/admin/reports", "reports"],
   ["Staff & audit log", "/admin/staff", "manage_staff"],
 ];

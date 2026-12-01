@@ -73,27 +73,93 @@ body {
   html[data-demo-panel="open"] .portal-shell { padding-right: 19.5rem; }
 }
 
-/* Thank-you page (/join/thank-you): a little celebration after sign-up. */
-@keyframes ty-pop { from { opacity: 0; transform: translateY(16px) scale(.97); } to { opacity: 1; transform: none; } }
-@keyframes ty-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
-@keyframes ty-badge { 0% { transform: scale(.4); opacity: 0; } 60% { transform: scale(1.12); opacity: 1; } 100% { transform: scale(1); } }
-@keyframes ty-check { to { stroke-dashoffset: 0; } }
-@keyframes ty-wave { 0%, 60%, 100% { transform: rotate(0); } 10%, 30% { transform: rotate(16deg); } 20%, 40% { transform: rotate(-8deg); } }
-@keyframes ty-fall { 0% { transform: translateY(-20px) rotate(0); opacity: 1; } 100% { transform: translateY(85vh) rotate(540deg); opacity: 0; } }
-@keyframes ty-spin { to { transform: rotate(360deg); } }
-/* The welcome screen is a once-per-member moment, so it plays slower than everyday UI:
-   card → badge → tick → headline → steps one by one → button (ready by ~2.9s). */
-.ty-pop { animation: ty-pop .8s cubic-bezier(.2,.8,.2,1) both; }
-.ty-rise { animation: ty-rise .8s cubic-bezier(.2,.7,.3,1) both; }
-.ty-badge { animation: ty-badge .9s cubic-bezier(.2,.8,.2,1) .2s both; }
-.ty-check { stroke-dasharray: 24; stroke-dashoffset: 24; animation: ty-check .7s ease-out .9s forwards; }
-.ty-wave { transform-origin: 70% 70%; animation: ty-wave 2s ease-in-out 2.4s 2; }
-.ty-spin { animation: ty-spin 1s linear infinite; }
-.ty-confetti span { position: absolute; top: -12px; width: 8px; height: 12px; opacity: 0; animation-name: ty-fall; animation-timing-function: cubic-bezier(.25,.6,.4,1); animation-fill-mode: both; }
+/* Welcome page (/join/thank-you), with components/onboarding/BadgeStage. One moment: the
+   member's door badge is laser-engraved in a laser bed. The lights dim, a gantry moves down
+   the card, the carriage zips side to side, the hot spot burns in the name (the canvas adds
+   sparks and smoke). Then a glint, the badge lifts, confetti bursts, and the badge can be
+   tilted and flipped. */
+.wl-bed {
+  background-color: #fff;
+  background-image: radial-gradient(rgba(9,30,40,.11) 1.1px, transparent 1.5px);
+  background-size: 14px 14px;
+  box-shadow: inset 0 0 0 1px #e1e9ee, 0 24px 50px -36px rgba(9,30,40,.35);
+}
+/* lights dim while the laser runs, so the glow reads */
+.wl-dim { background: radial-gradient(70% 70% at 50% 45%, rgba(9,30,40,.06), rgba(9,30,40,.22)); opacity: 0; animation: wl-dim 4.3s ease-in-out both; }
+
+.wl-3d { transform-style: preserve-3d; will-change: transform; }
+.wl-face { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.wl-back { transform: rotateY(180deg); }
+.wl-card {
+  border-radius: 16px;
+  color: #5a3417; /* burnt wood */
+  background:
+    radial-gradient(120% 60% at 30% 40%, rgba(255,246,226,.35), transparent 60%),
+    repeating-linear-gradient(91deg, rgba(122,78,28,.035) 0 1px, transparent 1px 7px),
+    repeating-linear-gradient(89deg, rgba(122,78,28,.04) 0 2px, transparent 2px 31px),
+    linear-gradient(165deg, #efdcb6 0%, #e4c899 55%, #ead2a6 100%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.5), inset 0 0 0 1px rgba(150,104,52,.35), 0 16px 30px -16px rgba(60,38,12,.45);
+  transition: box-shadow .3s ease;
+}
+.wl-back { background:
+    radial-gradient(120% 60% at 70% 40%, rgba(255,246,226,.3), transparent 60%),
+    repeating-linear-gradient(89deg, rgba(122,78,28,.035) 0 1px, transparent 1px 7px),
+    repeating-linear-gradient(91deg, rgba(122,78,28,.04) 0 2px, transparent 2px 29px),
+    linear-gradient(195deg, #ecd6ad 0%, #e1c493 55%, #e8cfa2 100%); }
+.wl-3d:hover .wl-card, .wl-3d.is-held .wl-card { box-shadow: inset 0 1px 0 rgba(255,255,255,.5), inset 0 0 0 1px rgba(150,104,52,.35), 0 28px 40px -18px rgba(60,38,12,.5); }
+/* lanyard slot cut through the card (shows the white bed) */
+.wl-card::before { content: ""; position: absolute; left: 50%; top: 5.5%; width: 15%; height: 4.2%; translate: -50% 0; border-radius: 99px; background: #fff; box-shadow: inset 0 1px 2px rgba(60,38,12,.45); z-index: 1; }
+.wl-engrave { text-shadow: 0 0 .6px rgba(90,52,23,.6), 0 1px 0 rgba(255,240,210,.35); }
+.wl-ring { box-shadow: inset 0 0 0 2px #5a3417; }
+/* gantry bar */
+.wl-rail { height: 6px; border-radius: 99px; z-index: 2; background: linear-gradient(#24414f, #091e28); box-shadow: 0 2px 6px rgba(9,30,40,.35); }
+/* the carriage riding on the bar */
+.wl-head { left: 6%; width: 22px; height: 14px; border-radius: 4px; background: linear-gradient(#30b7ed, #097ab3); box-shadow: 0 2px 6px rgba(9,30,40,.4); }
+/* the beam from the carriage down to the wood */
+.wl-beam { height: 8px; background: linear-gradient(rgba(255,255,255,.6), #fff3c4); box-shadow: 0 0 6px 2px rgba(255,170,60,.7); border-radius: 2px; }
+/* white-hot laser spot */
+.wl-spot { top: 165% !important; width: 13px !important; height: 13px !important; background: #fff; box-shadow: 0 0 4px 3px #fff3c4, 0 0 16px 9px rgba(255,170,60,.9), 0 0 46px 22px rgba(255,110,20,.5); animation: wl-flicker .09s steps(2) infinite; }
+/* glow of fresh burn along the line being engraved */
+.wl-burnline { top: 230% !important; height: 12px !important; background: linear-gradient(90deg, transparent, rgba(255,120,30,.3) 15%, rgba(255,150,50,.42) 50%, rgba(255,120,30,.3) 85%, transparent); filter: blur(3px); }
+.wl-idle { background: #fff; box-shadow: 0 0 3px 2px #fff3c4, 0 0 10px 5px rgba(255,170,60,.85), 0 0 24px 10px rgba(255,110,20,.4); animation: wl-idle 1.4s ease-in-out infinite; }
+.wl-sheen { background: linear-gradient(100deg, transparent, rgba(255,255,255,.8), transparent); transform: skewX(-18deg); opacity: 0; }
+.wl-burst { width: 0; height: 0; z-index: 5; }
+.wl-burst i { position: absolute; left: 0; top: 0; opacity: 0; animation: wl-burst 1.9s cubic-bezier(.15,.7,.3,1) both; animation-delay: calc(3.85s + var(--d, 0s)); }
+.wl-hint { opacity: 0; transition: opacity .5s ease, color .15s ease; }
+.wl-hint.is-ready { opacity: 1; }
+
+@keyframes wl-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes wl-dim { 0% { opacity: 0; } 16% { opacity: 1; } 84% { opacity: 1; } 100% { opacity: 0; } }
+@keyframes wl-raster { from { clip-path: inset(0 0 100% 0); } to { clip-path: inset(0 0 0 0); } }
+@keyframes wl-gantry { from { top: 0; } to { top: 100%; } }
+@keyframes wl-zip { from { left: 6%; } to { left: calc(94% - 22px); } }
+@keyframes wl-off { to { opacity: 0; } }
+@keyframes wl-flicker { 50% { opacity: .8; } }
+@keyframes wl-sheen { 0% { left: -50%; opacity: 0; } 20% { opacity: 1; } 100% { left: 130%; opacity: 0; } }
+@keyframes wl-lift { 0% { transform: none; } 40% { transform: translateY(-12px) rotate(-1.5deg) scale(1.04); } 100% { transform: translateY(-6px) rotate(-1.2deg); } }
+@keyframes wl-burst {
+  0% { transform: translate(-50%,-50%) scale(.2); opacity: 0; }
+  6% { opacity: 1; }
+  55% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) rotate(var(--r)) scale(1); opacity: 1; }
+  100% { transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy) + 120px)) rotate(calc(var(--r) + 220deg)) scale(.9); opacity: 0; }
+}
+@keyframes wl-idle { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+
+.wl-in { animation: wl-in .7s ease-out both; }
+.wl-lift { animation: wl-in .6s ease-out both; }
+.wl-lift.is-engraving { animation: wl-in .6s ease-out both, wl-lift .9s cubic-bezier(.2,.8,.2,1) 3.8s forwards; }
+/* 3s of engraving, starting once the card is in the bed */
+.wl-engrave { clip-path: inset(0 0 100% 0); animation: wl-raster 3s cubic-bezier(.4,0,.6,1) .7s forwards; }
+.wl-rail { opacity: 0; animation: wl-in .25s linear .45s forwards, wl-gantry 3s cubic-bezier(.4,0,.6,1) .7s forwards, wl-off .4s ease-in 3.75s forwards; }
+.wl-head { animation: wl-zip .19s linear .7s 16 alternate both; }
+.wl-sheen { animation: wl-sheen .9s ease-out 3.75s forwards; }
+
 @media (prefers-reduced-motion: reduce) {
-  .ty-pop, .ty-rise, .ty-badge, .ty-wave, .ty-spin { animation: none !important; }
-  .ty-check { animation: none; stroke-dashoffset: 0; }
-  .ty-confetti { display: none; }
+  .wl-in, .wl-lift, .wl-lift.is-engraving { animation: none; }
+  .wl-engrave { animation: none; clip-path: none; }
+  .wl-rail, .wl-sheen-wrap, .wl-burst, .wl-dim { display: none; }
+  .wl-idle { animation: none; opacity: 1; }
+  .wl-hint { opacity: 1; transition: none; }
 }
 
 /* ---------- Motion & polish (site, staff console, portal) ---------- */
