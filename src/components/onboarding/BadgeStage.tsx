@@ -138,8 +138,8 @@ function useLaserFx(canvas: React.RefObject<HTMLCanvasElement | null>, stage: Re
         const r = p.r + p.grow * k;
         const a = 0.15 * (1 - k) * (1 - k) * Math.min(1, p.life * 6);
         const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
-        g.addColorStop(0, `rgba(196,186,176,${a})`);
-        g.addColorStop(1, "rgba(196,186,176,0)");
+        g.addColorStop(0, `rgba(112,98,86,${a})`);
+        g.addColorStop(1, "rgba(112,98,86,0)");
         ctx.fillStyle = g;
         ctx.beginPath();
         ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
@@ -310,7 +310,7 @@ export default function BadgeStage({ state, fullName, planLabel, role, joined }:
       {state === "engrave" && !reduced && <canvas ref={canvas} aria-hidden className="pointer-events-none absolute inset-0 z-[4] h-full w-full" />}
 
       {state === "engrave" && (
-        <button type="button" onClick={flip} disabled={!ready} className={`wl-hint absolute bottom-0.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-3 py-1 text-[12px] font-medium hover:text-white focus-visible:text-white focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-nf-sky sm:bottom-4 sm:text-[13px] ${ready ? "is-ready" : ""}`}>
+        <button type="button" onClick={flip} disabled={!ready} className={`wl-hint absolute bottom-0.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-3 py-1 text-[12px] font-medium hover:text-nf-blue focus-visible:text-nf-blue focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nf-blue sm:bottom-4 sm:text-[13px] ${ready ? "is-ready" : ""}`}>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-1.5 inline-block align-[-2px]" aria-hidden><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.2L3 16M3 21v-5h5" /></svg>
           {showingBack ? "Show the front" : "Drag or tap to flip your badge"}
         </button>
