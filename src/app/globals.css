@@ -86,28 +86,46 @@ body {
    sparks and smoke). Then a glint, the badge lifts, confetti bursts, and the badge can be
    tilted and flipped. */
 .wl-bed {
-  background-color: #fff;
-  background-image: radial-gradient(rgba(9,30,40,.11) 1.1px, transparent 1.5px);
-  background-size: 14px 14px;
-  box-shadow: inset 0 0 0 1px #e1e9ee, 0 24px 50px -36px rgba(9,30,40,.35);
+  /* a laser cutter's honeycomb bed: dark steel, so the wood and the laser's glow read */
+  background-color: #15242c;
+  background-image:
+    radial-gradient(90% 80% at 50% 45%, rgba(255,255,255,.06), transparent 70%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='24'%3E%3Cpath d='M7 0l7 4v8l-7 4-7-4V4zM7 16v8' fill='none' stroke='%23fff' stroke-opacity='.075' stroke-width='1'/%3E%3C/svg%3E");
+  background-size: 100% 100%, 14px 24px;
+  box-shadow: inset 0 0 0 1px rgba(255,255,255,.06), inset 0 10px 30px -10px rgba(0,0,0,.6), 0 24px 50px -36px rgba(9,30,40,.5);
 }
 /* lights dim while the laser runs, so the glow reads */
-.wl-dim { background: radial-gradient(70% 70% at 50% 45%, rgba(9,30,40,.06), rgba(9,30,40,.22)); opacity: 0; animation: wl-dim 4.3s var(--ease-in-out-soft) both; }
+.wl-dim { background: radial-gradient(70% 70% at 50% 45%, rgba(0,0,0,.05), rgba(0,0,0,.4)); opacity: 0; animation: wl-dim 4.3s var(--ease-in-out-soft) both; }
 
 .wl-3d { transform-style: preserve-3d; will-change: transform; }
 .wl-face { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
 .wl-back { transform: rotateY(180deg); }
+/* Birch plywood, laser-cut: real grain (noise stretched along the card), a soft lighter
+   middle, and the charred edge a laser leaves when it cuts the card out. */
 .wl-card {
-  /* a blank white PVC badge, like the template */
   border-radius: 3.6cqw;
-  background: linear-gradient(160deg, #ffffff 0%, #fbfcfd 60%, #f3f6f8 100%);
-  box-shadow: inset 0 0 0 1px #dfe7ec, 0 16px 30px -16px rgba(9,30,40,.4);
+  color: #5a3417; /* burnt wood */
+  background:
+    radial-gradient(120% 70% at 35% 35%, rgba(255,247,230,.4), transparent 65%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='480' height='300'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.004 .19' numOctaves='3' seed='7'/%3E%3CfeColorMatrix values='0 0 0 0 .42 0 0 0 0 .25 0 0 0 0 .08 0 0 0 1.1 -.42'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E") 0 0 / 100% 100%,
+    linear-gradient(170deg, #ecd6ac 0%, #e0c18e 60%, #e6cb9c 100%);
+  box-shadow:
+    inset 0 0 0 1px rgba(74,40,14,.7), inset 0 0 0 2.5px rgba(120,72,30,.25), inset 0 0 10px rgba(110,62,22,.25),
+    0 18px 32px -14px rgba(0,0,0,.6), 0 2px 4px rgba(0,0,0,.25);
   transition: box-shadow .4s var(--ease-in-out);
 }
-.wl-back { background: linear-gradient(200deg, #ffffff 0%, #f8fafb 60%, #f1f5f7 100%); }
-.wl-3d:hover .wl-card, .wl-3d.is-held .wl-card { box-shadow: inset 0 0 0 1px #dfe7ec, 0 28px 40px -18px rgba(9,30,40,.45); }
+.wl-back { background:
+    radial-gradient(120% 70% at 65% 35%, rgba(255,247,230,.35), transparent 65%),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='480' height='300'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.004 .19' numOctaves='3' seed='3'/%3E%3CfeColorMatrix values='0 0 0 0 .42 0 0 0 0 .25 0 0 0 0 .08 0 0 0 1.1 -.42'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E") 0 0 / 100% 100%,
+    linear-gradient(190deg, #e9d2a6 0%, #ddbd89 60%, #e4c898 100%); }
+.wl-3d:hover .wl-card, .wl-3d.is-held .wl-card { box-shadow:
+    inset 0 0 0 1px rgba(74,40,14,.7), inset 0 0 0 2.5px rgba(120,72,30,.25), inset 0 0 10px rgba(110,62,22,.25),
+    0 30px 44px -16px rgba(0,0,0,.65), 0 3px 6px rgba(0,0,0,.25); }
+/* burnt areas: slightly soft edges, with a light lip where the laser cut in */
+.wl-engrave, .wl-burnt { mix-blend-mode: multiply; } /* the grain shows through the burn */
+.wl-engrave svg, .wl-burnt svg { filter: drop-shadow(0 0 .45px rgba(70,36,12,.7)); }
 /* gantry bar */
-.wl-rail { height: 6px; border-radius: 99px; z-index: 2; background: linear-gradient(#24414f, #091e28); box-shadow: 0 2px 6px rgba(9,30,40,.35); }
+.wl-rail { height: 6px; border-radius: 99px; z-index: 2; background: linear-gradient(#dfe7eb, #8a9ba4); box-shadow: 0 2px 6px rgba(0,0,0,.5); } /* aluminum, to read on the dark bed */
 /* the carriage riding on the bar */
 .wl-head { left: 6%; width: 22px; height: 14px; border-radius: 4px; background: linear-gradient(#30b7ed, #097ab3); box-shadow: 0 2px 6px rgba(9,30,40,.4); }
 /* the beam from the carriage down to the wood */
@@ -118,7 +136,7 @@ body {
 .wl-burnline { top: 230% !important; height: 12px !important; background: linear-gradient(90deg, transparent, rgba(255,120,30,.3) 15%, rgba(255,150,50,.42) 50%, rgba(255,120,30,.3) 85%, transparent); filter: blur(3px); }
 .wl-idle { background: #fff; box-shadow: 0 0 3px 2px #fff3c4, 0 0 10px 5px rgba(255,170,60,.85), 0 0 24px 10px rgba(255,110,20,.4); animation: wl-idle 1.4s var(--ease-in-out-soft) infinite; }
 .wl-sheen { background: linear-gradient(100deg, transparent, rgba(255,255,255,.8), transparent); transform: skewX(-18deg); opacity: 0; }
-.wl-hint { opacity: 0; transition: opacity .6s var(--ease-in-out), color .2s var(--ease-in-out); }
+.wl-hint { color: #b9cad3; opacity: 0; transition: opacity .6s var(--ease-in-out), color .2s var(--ease-in-out); }
 .wl-hint.is-ready { opacity: 1; }
 
 @keyframes wl-in { from { opacity: 0; } to { opacity: 1; } }

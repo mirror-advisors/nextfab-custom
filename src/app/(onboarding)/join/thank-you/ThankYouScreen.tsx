@@ -130,7 +130,8 @@ export default function ThankYouScreen({ view, name, fullName, planLabel, email,
 
                   <ol className="wl-in mt-4 sm:mt-5" style={{ animationDelay: ".45s" }}>
                     {steps.map((s, i) => (
-                      <li key={s.title} className={`relative grid grid-cols-[22px_1fr] gap-x-4 pb-2 last:pb-0 ${steps.length > 3 ? "sm:pb-3" : "sm:pb-4"}`}>
+                      // With four steps there's no room on a phone for the done one too; the badge above shows it.
+                      <li key={s.title} className={`relative grid-cols-[22px_1fr] gap-x-4 pb-2 last:pb-0 ${steps.length > 3 ? `sm:pb-3 ${s.done ? "hidden sm:grid" : "grid"}` : "grid sm:pb-4"}`}>
                         {i < steps.length - 1 && <span aria-hidden className="absolute bottom-0 left-[10px] top-[22px] w-px bg-[#c9d8e0]" />}
                         <span aria-hidden className={`relative mt-[3px] grid h-[22px] w-[22px] place-items-center rounded-full ${s.done ? "bg-nf-blue text-white" : "border-2 border-[#9fb6c2] bg-white"}`}>
                           {s.done && <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 13l4 4L19 7" /></svg>}

@@ -7,13 +7,15 @@
 //  - Then it's a thing you can play with: it tilts toward the pointer,
 //    and you can drag it (or tap it, or use the button) to flip it over and see the back.
 // Reduced motion: the finished badge, no laser, no particles, flipping without the spin.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 const ENGRAVE_START = 700, ENGRAVE_END = 3720, DONE_AT = 4600; // ms, matching globals.css
 
-// NextFab's door-badge template (243 × 153, a CR80 card): blue name band on top, photo box,
-// role and join date, NEXTFAB wordmark. Drawn as SVG in the template's own units so it scales.
-const BLUE = "#46a8cd";
+// NextFab's door-badge template (243 × 153, a CR80 card): name band on top, photo box,
+// role and join date, NEXTFAB wordmark. Drawn as SVG in the template's own units so it scales,
+// and laser-burned into wood: the template's blue areas are burnt, its white text is the bare
+// wood left showing through the burnt band.
+const BURN = "#58381f"; // multiplied over the wood (globals.css), so the grain shows through
 const W = 243, H = 153;
 
 /** Splits "Jo Ann Rivera" into ["Jo Ann", "Rivera"] for the two name lines. */
@@ -37,25 +39,44 @@ function Fit({ text, x, y, size, max, anchor = "start", ...rest }: { text: strin
 
 function BadgeFace({ fullName, planLabel, role, joined }: { fullName: string; planLabel: string; role: string; joined: string }) {
   const [first, last] = nameLines(fullName);
-  const font = { fontWeight: 700 } as const;
+  const mask = `wl-band-${useId().replace(/:/g, "")}`;
+  const bold = { fontWeight: 700 } as const, semi = { fontWeight: 600 } as const;
   return (
     <svg viewBox={`0 0 ${W} ${H}`} className="absolute inset-0 h-full w-full font-display" role="img" aria-label={`${fullName}, ${role}`}>
-      <rect x="9" y="9" width="225" height="50" fill={BLUE} />
-      <g fill="#fff" style={font}>
-        <Fit text={first} x={15} y={last ? 31 : 43} size={19} max={last ? 140 : 210} />
-        {last && <Fit text={last} x={15} y={53} size={19} max={140} />}
-        <Fit text={planLabel} x={229} y={54} size={8.6} max={last ? 66 : 210} anchor="end" style={{ ...font, fontWeight: 600 }} />
-      </g>
+      {/* The band is burnt; the name and plan are cut out of it, so the wood shows through. */}
+      <mask id={mask} maskUnits="userSpaceOnUse" x="0" y="0" width={W} height={H}>
+        <rect x="9" y="9" width="225" height="50" fill="#fff" />
+        <g fill="#000" style={bold}>
+          <Fit text={first} x={15} y={last ? 31 : 43} size={19} max={last ? 140 : 210} />
+          {last && <Fit text={last} x={15} y={53} size={19} max={140} />}
+          <Fit text={planLabel} x={229} y={54} size={8.6} max={last ? 66 : 210} anchor="end" style={semi} />
+        </g>
+      </mask>
+      <rect x="9" y="9" width="225" height="50" fill={BURN} mask={`url(#${mask})`} />
       {/* Photo box with the template's silhouette. */}
       <svg x="9" y="71" width="72" height="73" viewBox="0 0 72 73">
-        <rect x="1" y="1" width="70" height="71" fill="#fff" stroke={BLUE} strokeWidth="2" />
-        <circle cx="36" cy="27" r="14.5" fill={BLUE} />
-        <path d="M8 72c0-16 12.5-27 28-27s28 11 28 27z" fill={BLUE} />
+        <rect x="1.25" y="1.25" width="69.5" height="70.5" fill="none" stroke={BURN} strokeWidth="2.5" />
+        <circle cx="36" cy="27" r="14.5" fill={BURN} />
+        <path d="M8 72c0-16 12.5-27 28-27s28 11 28 27z" fill={BURN} />
       </svg>
-      <g fill={BLUE} style={font}>
+      <g fill={BURN} style={bold}>
         <Fit text={role.toUpperCase()} x={91} y={85} size={19} max={142} />
-        <Fit text={joined.toUpperCase()} x={91} y={106} size={16} max={142} style={{ ...font, fontWeight: 600 }} />
+        <Fit text={joined.toUpperCase()} x={91} y={106} size={16} max={142} style={semi} />
         <text x="89" y="143.5" fontSize="31" textLength="145" lengthAdjust="spacingAndGlyphs">NEXTFAB</text>
+      </g>
+    </svg>
+  );
+}
+
+/** The back: a small mark and a return line (placeholder until NextFab decides what goes here). */
+function BadgeBack() {
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="absolute inset-0 h-full w-full font-display" aria-hidden>
+      <g fill={BURN} textAnchor="middle" style={{ fontWeight: 700 }}>
+        <text x={W / 2} y="72" fontSize="22" textLength="104" lengthAdjust="spacingAndGlyphs">NEXTFAB</text>
+        <rect x={W / 2 - 18} y="82" width="36" height="1.6" />
+        <text x={W / 2} y="101" fontSize="9.5" style={{ fontWeight: 600 }}>If found, please return to NextFab</text>
+        <text x={W / 2} y="114" fontSize="9.5" style={{ fontWeight: 600 }}>nextfab.com</text>
       </g>
     </svg>
   );
@@ -117,8 +138,8 @@ function useLaserFx(canvas: React.RefObject<HTMLCanvasElement | null>, stage: Re
         const r = p.r + p.grow * k;
         const a = 0.15 * (1 - k) * (1 - k) * Math.min(1, p.life * 6);
         const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
-        g.addColorStop(0, `rgba(112,98,86,${a})`);
-        g.addColorStop(1, "rgba(112,98,86,0)");
+        g.addColorStop(0, `rgba(196,186,176,${a})`);
+        g.addColorStop(1, "rgba(196,186,176,0)");
         ctx.fillStyle = g;
         ctx.beginPath();
         ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
@@ -246,7 +267,7 @@ export default function BadgeStage({ state, fullName, planLabel, role, joined }:
   const showingBack = Math.round(face / 180) % 2 !== 0;
 
   return (
-    <div ref={stage} className="wl-bed relative grid place-items-center rounded-[28px] px-4 pb-5 pt-2.5 sm:px-6 sm:pb-12 sm:pt-12">
+    <div ref={stage} className="wl-bed relative grid place-items-center rounded-[28px] px-4 pb-5 pt-4 sm:px-6 sm:pb-12 sm:pt-12">
       {state === "engrave" && !reduced && <div aria-hidden className="wl-dim pointer-events-none absolute inset-0 rounded-[28px]" />}
 
       <div className={`wl-lift relative w-[min(224px,100%)] [container-type:inline-size] [perspective:1100px] sm:w-[min(400px,100%)] ${state === "engrave" ? "is-engraving" : ""}`}>
@@ -281,15 +302,15 @@ export default function BadgeStage({ state, fullName, planLabel, role, joined }:
             {state === "idle" && <span className="wl-idle absolute left-[7%] top-[9%] block h-2.5 w-2.5 rounded-full" />}
           </div>
 
-          {/* Back: blank card for now (what goes on the back isn't decided yet). */}
-          <div className="wl-face wl-card wl-back" />
+          {/* Back: a return line, so flipping it over shows something. */}
+          <div className="wl-face wl-card wl-back"><div className="wl-burnt absolute inset-0"><BadgeBack /></div></div>
         </div>
       </div>
 
       {state === "engrave" && !reduced && <canvas ref={canvas} aria-hidden className="pointer-events-none absolute inset-0 z-[4] h-full w-full" />}
 
       {state === "engrave" && (
-        <button type="button" onClick={flip} disabled={!ready} className={`wl-hint absolute bottom-0.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-3 py-0.5 text-[11px] sm:bottom-4 sm:py-1 sm:text-[12px] font-medium text-[#4a5f6b] transition-colors hover:text-nf-blue focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-nf-blue ${ready ? "is-ready" : ""}`}>
+        <button type="button" onClick={flip} disabled={!ready} className={`wl-hint absolute bottom-0.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-3 py-1 text-[12px] font-medium hover:text-white focus-visible:text-white focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-nf-sky sm:bottom-4 sm:text-[13px] ${ready ? "is-ready" : ""}`}>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="mr-1.5 inline-block align-[-2px]" aria-hidden><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.2L3 16M3 21v-5h5" /></svg>
           {showingBack ? "Show the front" : "Drag or tap to flip your badge"}
         </button>
