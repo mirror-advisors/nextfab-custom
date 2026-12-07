@@ -6,7 +6,7 @@ import "./globals.css";
 
 // Barlow is the closest open-licence match to NextFab's FF DIN.
 const din = Barlow({ subsets: ["latin"], weight: ["300", "400", "500", "600", "700"], variable: "--font-din" });
-const display = Barlow_Condensed({ subsets: ["latin"], weight: ["500", "600"], variable: "--font-display-face" });
+const display = Barlow_Condensed({ subsets: ["latin"], weight: ["500", "600", "700"], variable: "--font-display-face" });
 
 export const metadata: Metadata = {
   title: "Makerspace Philadelphia, PA | Community Workshop | NextFab",
