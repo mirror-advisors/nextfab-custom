@@ -98,26 +98,14 @@ body {
 .wl-face { position: absolute; inset: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
 .wl-back { transform: rotateY(180deg); }
 .wl-card {
-  border-radius: 16px;
-  color: #5a3417; /* burnt wood */
-  background:
-    radial-gradient(120% 60% at 30% 40%, rgba(255,246,226,.35), transparent 60%),
-    repeating-linear-gradient(91deg, rgba(122,78,28,.035) 0 1px, transparent 1px 7px),
-    repeating-linear-gradient(89deg, rgba(122,78,28,.04) 0 2px, transparent 2px 31px),
-    linear-gradient(165deg, #efdcb6 0%, #e4c899 55%, #ead2a6 100%);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,.5), inset 0 0 0 1px rgba(150,104,52,.35), 0 16px 30px -16px rgba(60,38,12,.45);
+  /* a blank white PVC badge, like the template */
+  border-radius: 3.6cqw;
+  background: linear-gradient(160deg, #ffffff 0%, #fbfcfd 60%, #f3f6f8 100%);
+  box-shadow: inset 0 0 0 1px #dfe7ec, 0 16px 30px -16px rgba(9,30,40,.4);
   transition: box-shadow .4s var(--ease-in-out);
 }
-.wl-back { background:
-    radial-gradient(120% 60% at 70% 40%, rgba(255,246,226,.3), transparent 60%),
-    repeating-linear-gradient(89deg, rgba(122,78,28,.035) 0 1px, transparent 1px 7px),
-    repeating-linear-gradient(91deg, rgba(122,78,28,.04) 0 2px, transparent 2px 29px),
-    linear-gradient(195deg, #ecd6ad 0%, #e1c493 55%, #e8cfa2 100%); }
-.wl-3d:hover .wl-card, .wl-3d.is-held .wl-card { box-shadow: inset 0 1px 0 rgba(255,255,255,.5), inset 0 0 0 1px rgba(150,104,52,.35), 0 28px 40px -18px rgba(60,38,12,.5); }
-/* lanyard slot cut through the card (shows the white bed) */
-.wl-card::before { content: ""; position: absolute; left: 50%; top: 5.5%; width: 15%; height: 4.2%; translate: -50% 0; border-radius: 99px; background: #fff; box-shadow: inset 0 1px 2px rgba(60,38,12,.45); z-index: 1; }
-.wl-engrave { text-shadow: 0 0 .6px rgba(90,52,23,.6), 0 1px 0 rgba(255,240,210,.35); }
-.wl-ring { box-shadow: inset 0 0 0 2px #5a3417; }
+.wl-back { background: linear-gradient(200deg, #ffffff 0%, #f8fafb 60%, #f1f5f7 100%); }
+.wl-3d:hover .wl-card, .wl-3d.is-held .wl-card { box-shadow: inset 0 0 0 1px #dfe7ec, 0 28px 40px -18px rgba(9,30,40,.45); }
 /* gantry bar */
 .wl-rail { height: 6px; border-radius: 99px; z-index: 2; background: linear-gradient(#24414f, #091e28); box-shadow: 0 2px 6px rgba(9,30,40,.35); }
 /* the carriage riding on the bar */

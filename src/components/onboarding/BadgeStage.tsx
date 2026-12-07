@@ -1,7 +1,7 @@
 "use client";
-// The welcome page's badge in the laser bed (see ThankYouScreen).
-//  - Engraving: CSS runs the gantry, carriage and the engraving reveal; a canvas on top adds
-//    the physics (sparks thrown off the hot spot, wood smoke rising and drifting), and the bed
+// The welcome page's badge in the laser bed (see ThankYouScreen), drawn from NextFab's door-badge template.
+//  - Engraving: CSS runs the gantry, carriage and the reveal of the printed badge; a canvas on top adds
+//    the physics (sparks thrown off the hot spot, smoke rising and drifting), and the bed
 //    dims while the laser runs so the glow reads.
 //  - Done: a glint crosses the badge and it lifts off the bed (CSS).
 //  - Then it's a thing you can play with: it tilts toward the pointer,
@@ -11,7 +11,55 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 const ENGRAVE_START = 700, ENGRAVE_END = 3720, DONE_AT = 4600; // ms, matching globals.css
 
-const initials = (full: string) => full.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("");
+// NextFab's door-badge template (243 × 153, a CR80 card): blue name band on top, photo box,
+// role and join date, NEXTFAB wordmark. Drawn as SVG in the template's own units so it scales.
+const BLUE = "#46a8cd";
+const W = 243, H = 153;
+
+/** Splits "Jo Ann Rivera" into ["Jo Ann", "Rivera"] for the two name lines. */
+function nameLines(full: string): [string, string] {
+  const w = full.trim().split(/\s+/).filter(Boolean);
+  if (w.length < 2) return [w[0] ?? "", ""];
+  return [w.slice(0, -1).join(" "), w.at(-1)!];
+}
+
+/** A line of text that shrinks to fit `max` units (Barlow Condensed bold is about 0.47em a character). */
+function Fit({ text, x, y, size, max, anchor = "start", ...rest }: { text: string; x: number; y: number; size: number; max: number; anchor?: "start" | "end" } & React.SVGProps<SVGTextElement>) {
+  const est = text.length * size * 0.47;
+  const fs = est > max ? Math.max(size * 0.62, (max / est) * size) : size;
+  const tooLong = text.length * fs * 0.47 > max;
+  return (
+    <text x={x} y={y} fontSize={fs} textAnchor={anchor} {...(tooLong ? { textLength: max, lengthAdjust: "spacingAndGlyphs" } : {})} {...rest}>
+      {text}
+    </text>
+  );
+}
+
+function BadgeFace({ fullName, planLabel, role, joined }: { fullName: string; planLabel: string; role: string; joined: string }) {
+  const [first, last] = nameLines(fullName);
+  const font = { fontWeight: 700 } as const;
+  return (
+    <svg viewBox={`0 0 ${W} ${H}`} className="absolute inset-0 h-full w-full font-display" role="img" aria-label={`${fullName}, ${role}`}>
+      <rect x="9" y="9" width="225" height="50" fill={BLUE} />
+      <g fill="#fff" style={font}>
+        <Fit text={first} x={15} y={last ? 31 : 43} size={19} max={last ? 140 : 210} />
+        {last && <Fit text={last} x={15} y={53} size={19} max={140} />}
+        <Fit text={planLabel} x={229} y={54} size={8.6} max={last ? 66 : 210} anchor="end" style={{ ...font, fontWeight: 600 }} />
+      </g>
+      {/* Photo box with the template's silhouette. */}
+      <svg x="9" y="71" width="72" height="73" viewBox="0 0 72 73">
+        <rect x="1" y="1" width="70" height="71" fill="#fff" stroke={BLUE} strokeWidth="2" />
+        <circle cx="36" cy="27" r="14.5" fill={BLUE} />
+        <path d="M8 72c0-16 12.5-27 28-27s28 11 28 27z" fill={BLUE} />
+      </svg>
+      <g fill={BLUE} style={font}>
+        <Fit text={role.toUpperCase()} x={91} y={85} size={19} max={142} />
+        <Fit text={joined.toUpperCase()} x={91} y={106} size={16} max={142} style={{ ...font, fontWeight: 600 }} />
+        <text x="89" y="143.5" fontSize="31" textLength="145" lengthAdjust="spacingAndGlyphs">NEXTFAB</text>
+      </g>
+    </svg>
+  );
+}
 
 type Spark = { x: number; y: number; px: number; py: number; vx: number; vy: number; life: number; max: number; hue: number };
 type Puff = { x: number; y: number; vx: number; vy: number; r: number; grow: number; life: number; max: number; seed: number };
@@ -105,13 +153,13 @@ function useLaserFx(canvas: React.RefObject<HTMLCanvasElement | null>, stage: Re
   }, [canvas, stage, on]);
 }
 
-export default function BadgeStage({ state, fullName, planLabel, role, since }: {
+export default function BadgeStage({ state, fullName, planLabel, role, joined }: {
   state: "engrave" | "idle" | "blank";
   fullName: string;
   planLabel: string;
   role: string;
-  /** "Member since December 2026" (computed on the server so both renders match). */
-  since: string;
+  /** Join date, e.g. "Dec 7, 2026" (computed on the server so both renders match). */
+  joined: string;
 }) {
   const stage = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -198,10 +246,10 @@ export default function BadgeStage({ state, fullName, planLabel, role, since }: 
   const showingBack = Math.round(face / 180) % 2 !== 0;
 
   return (
-    <div ref={stage} className="wl-bed relative grid place-items-center rounded-[28px] px-4 pb-6 pt-3 sm:px-6 sm:pb-12 sm:pt-12">
+    <div ref={stage} className="wl-bed relative grid place-items-center rounded-[28px] px-4 pb-5 pt-2.5 sm:px-6 sm:pb-12 sm:pt-12">
       {state === "engrave" && !reduced && <div aria-hidden className="wl-dim pointer-events-none absolute inset-0 rounded-[28px]" />}
 
-      <div className={`wl-lift relative w-[min(250px,100%)] [container-type:inline-size] [perspective:1100px] sm:w-[min(400px,100%)] ${state === "engrave" ? "is-engraving" : ""}`}>
+      <div className={`wl-lift relative w-[min(224px,100%)] [container-type:inline-size] [perspective:1100px] sm:w-[min(400px,100%)] ${state === "engrave" ? "is-engraving" : ""}`}>
         <div
           ref={card}
           aria-hidden
@@ -216,21 +264,10 @@ export default function BadgeStage({ state, fullName, planLabel, role, since }: 
           <div className="wl-face wl-card">
             {state === "engrave" && (
               <>
-                <div className="wl-engrave absolute inset-0 flex flex-col justify-between p-[7%] pt-[9%]">
-                  <div className="flex items-baseline justify-between">
-                    <span className="font-display text-[4.2cqw] font-semibold tracking-[.22em]">NEXTFAB</span>
-                    <span className="text-[clamp(8px,3cqw,12px)] font-medium">{role}</span>
-                  </div>
-                  <div className="flex items-center gap-[5%]">
-                    <span className="wl-ring grid aspect-square w-[18%] shrink-0 place-items-center rounded-full font-display text-[5.5cqw] font-semibold">{initials(fullName) || "NF"}</span>
-                    <div className="min-w-0">
-                      <p className="truncate font-display text-[8cqw] font-semibold leading-none">{fullName}</p>
-                      <p className="mt-1.5 truncate text-[clamp(9px,3.5cqw,14px)] font-medium">{planLabel}</p>
-                    </div>
-                  </div>
-                  <div className="text-[clamp(8px,2.75cqw,11px)] font-medium">{since}</div>
+                <div className="wl-engrave absolute inset-0">
+                  <BadgeFace fullName={fullName} planLabel={planLabel} role={role} joined={joined} />
                 </div>
-                <span className="wl-sheen-wrap absolute inset-0 overflow-hidden rounded-[16px]"><span className="wl-sheen absolute inset-y-0 -left-1/2 w-1/3" /></span>
+                <span className="wl-sheen-wrap absolute inset-0 overflow-hidden rounded-[3.6cqw]"><span className="wl-sheen absolute inset-y-0 -left-1/2 w-1/3" /></span>
                 {/* The laser: a gantry bar that moves down, a carriage that zips across, a white-hot spot. */}
                 <div className="wl-rail absolute -inset-x-[9%] top-0">
                   <span className="wl-burnline absolute inset-x-[9%] top-1/2 h-3 -translate-y-1/2" />
@@ -244,7 +281,7 @@ export default function BadgeStage({ state, fullName, planLabel, role, since }: 
             {state === "idle" && <span className="wl-idle absolute left-[7%] top-[9%] block h-2.5 w-2.5 rounded-full" />}
           </div>
 
-          {/* Back: plain wood for now (what goes on the back isn't decided yet). */}
+          {/* Back: blank card for now (what goes on the back isn't decided yet). */}
           <div className="wl-face wl-card wl-back" />
         </div>
       </div>

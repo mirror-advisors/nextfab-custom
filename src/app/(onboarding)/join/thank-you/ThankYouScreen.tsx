@@ -19,13 +19,24 @@ export function niceName(v: unknown) {
   return s.toLowerCase().replace(/(^|[\s'-])(\p{L})/gu, (_, sep: string, c: string) => sep + c.toUpperCase());
 }
 
-const monthYear = () => new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "America/New_York" }).format(new Date());
+const joinDate = () => new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/New_York" }).format(new Date());
 
 type Step = { when: string; title: string; body?: React.ReactNode; done?: boolean };
 
+// Copy from NextFab (Member Services), Dec 2026. Orientation is self-guided: the welcome
+// email has the instructions.
+const ORIENTATION: Step = {
+  when: "Before you come into the shops",
+  title: "Complete New Member Orientation",
+  body: "You’ll soon receive a welcome email with instructions for our self-guided orientation, which covers navigating the facility, scheduling classes and private training sessions, reserving equipment, and accessing other member resources.",
+};
+const FIRST_CLASS: Step = {
+  when: "After completing orientation",
+  title: "Schedule Your First Class",
+  body: "Book your first class or private training to start using the shops!",
+};
+
 function stepsFor(view: View, planLabel: string): Step[] {
-  const orientation: Step = { when: "Within 1 business day", title: "Book your orientation", body: "Member Services gets in touch to set a time: a shop tour and the safety basics, needed before you use the tools." };
-  const badge: Step = { when: "At orientation", title: "Pick up your door badge", body: "Then the shop is yours during staffed hours." };
   if (view === "course")
     return [
       { when: "Today", title: "You're enrolled", body: planLabel, done: true },
@@ -36,11 +47,10 @@ function stepsFor(view: View, planLabel: string): Step[] {
     return [
       { when: "Today", title: "Agreement signed", done: true },
       { when: "Within a day", title: view === "group" ? "Group check" : "Workshop check", body: view === "group" ? `Member Services confirms you're part of ${planLabel || "your group"}.` : "Member Services confirms your workshop details." },
-      // Four steps: keep each one short so the page still fits on one screen.
-      { when: "Next", title: "Book your orientation", body: "A shop tour and the safety basics, needed before you use the tools." },
-      { ...badge, body: undefined },
+      ORIENTATION,
+      { ...FIRST_CLASS, body: undefined },
     ];
-  return [{ when: "Today", title: "Membership active", body: `${planLabel || "Your"} plan, starting today.`, done: true }, orientation, badge];
+  return [{ when: "Today", title: "Membership Active", body: `${planLabel || "Your membership"}, starting today.`, done: true }, ORIENTATION, FIRST_CLASS];
 }
 
 /** Shown while Stripe is still finishing the payment. */
@@ -90,7 +100,7 @@ export default function ThankYouScreen({ view, name, fullName, planLabel, email,
   return (
     <div className="flex min-h-dvh flex-col overflow-x-clip bg-white">
       <SiteHeader solid />
-      <main className="relative flex flex-1 flex-col px-4 pb-2 pt-3 sm:px-6 sm:py-6">
+      <main className="relative flex flex-1 flex-col px-4 pb-2 pt-3 sm:px-6 sm:py-3">
         {banner && <div className="mx-auto mb-4 flex w-full max-w-6xl justify-center">{banner}</div>}
 
         {view === "unknown" ? (
@@ -100,10 +110,10 @@ export default function ThankYouScreen({ view, name, fullName, planLabel, email,
             <div className="mt-7"><Link href="/" className="nf-btn">Back to home</Link></div>
           </div>
         ) : (
-          <div className="mx-auto my-auto grid w-full max-w-6xl items-center gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] md:gap-12">
+          <div className="mx-auto my-auto grid w-full max-w-6xl items-center gap-3 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] md:gap-10">
             {/* The badge first on phones, beside the text on wider screens. */}
             <div className="wl-in md:order-2">
-              <BadgeStage state={welcome ? "engrave" : pending ? "idle" : "blank"} fullName={fullName} planLabel={planLabel} role={role} since={`${role === "Student" ? "Enrolled" : "Member since"} ${monthYear()}`} />
+              <BadgeStage state={welcome ? "engrave" : pending ? "idle" : "blank"} fullName={fullName} planLabel={planLabel} role={role} joined={joinDate()} />
             </div>
 
             <div className="md:order-1">
@@ -114,13 +124,13 @@ export default function ThankYouScreen({ view, name, fullName, planLabel, email,
                   <h1 className="wl-in font-display text-[clamp(34px,6vw,58px)] font-semibold leading-[1.0] text-nf-navy" style={{ animationDelay: ".15s" }}>
                     {view === "course" ? "You're in the class" : "Welcome to the shop"}{name && `, ${name}`}.
                   </h1>
-                  <p className="wl-in mt-2 max-w-[40ch] text-[16px] leading-6 sm:mt-3 sm:leading-7 text-[#3d5360] sm:text-[17px]" style={{ animationDelay: ".3s" }}>
+                  <p className="wl-in mt-2 hidden max-w-[40ch] text-[16px] sm:block leading-6 sm:mt-3 sm:leading-7 text-[#3d5360] sm:text-[17px]" style={{ animationDelay: ".3s" }}>
                     {view === "course" ? "You're enrolled and your agreement is signed." : view === "member" ? "Your membership is active and your agreement is signed." : "Your agreement is signed. One quick check, then you're set."}{view !== "group" && view !== "subtenant" && <span className="hidden sm:inline"> Here&apos;s what happens next.</span>}
                   </p>
 
                   <ol className="wl-in mt-4 sm:mt-5" style={{ animationDelay: ".45s" }}>
                     {steps.map((s, i) => (
-                      <li key={s.title} className={`relative grid grid-cols-[22px_1fr] gap-x-4 pb-3 last:pb-0 ${steps.length > 3 ? "sm:pb-3" : "sm:pb-4"}`}>
+                      <li key={s.title} className={`relative grid grid-cols-[22px_1fr] gap-x-4 pb-2 last:pb-0 ${steps.length > 3 ? "sm:pb-3" : "sm:pb-4"}`}>
                         {i < steps.length - 1 && <span aria-hidden className="absolute bottom-0 left-[10px] top-[22px] w-px bg-[#c9d8e0]" />}
                         <span aria-hidden className={`relative mt-[3px] grid h-[22px] w-[22px] place-items-center rounded-full ${s.done ? "bg-nf-blue text-white" : "border-2 border-[#9fb6c2] bg-white"}`}>
                           {s.done && <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round"><path d="M5 13l4 4L19 7" /></svg>}
@@ -129,7 +139,7 @@ export default function ThankYouScreen({ view, name, fullName, planLabel, email,
                           <p className="text-[13px] font-medium text-nf-blue">{s.when}</p>
                           <p className="font-display text-[20px] font-semibold leading-tight text-nf-navy">{s.title}{s.done && <span className="sr-only"> (done)</span>}</p>
                           {/* On phones the done step skips its detail: the badge above already shows it. */}
-                          {s.body && <p className={`mt-0.5 max-w-[46ch] text-[13px] leading-5 text-[#4a5f6b] sm:text-[14px] sm:leading-6 ${s.done ? "hidden sm:block" : ""}`}>{s.body}</p>}
+                          {s.body && <p className={`mt-0.5 max-w-[60ch] text-[13px] leading-5 text-[#4a5f6b] sm:text-[14px] sm:leading-[1.45] ${s.done ? "hidden sm:block" : ""}`}>{s.body}</p>}
                         </div>
                       </li>
                     ))}
