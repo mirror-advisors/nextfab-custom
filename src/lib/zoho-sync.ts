@@ -20,6 +20,13 @@ const MODULE: Record<SyncTable, string> = { members: "Contacts", leads: "Leads",
 const TABLE_OF: Record<string, SyncTable> = { Contacts: "members", Leads: "leads", Accounts: "groups" };
 
 export const syncEnabled = () => process.env.ZOHO_SYNC === "1" && zoho.zohoConfigured();
+
+/** One line for the staff console sidebar. From env only (no network call): which Zoho org, and whether sync is on. */
+export function zohoLabel(): string {
+  if (!zoho.zohoConfigured()) return "not connected";
+  const org = (process.env.ZOHO_API_DOMAIN ?? "").includes("sandbox") ? "sandbox" : "live CRM";
+  return `${org} · sync ${syncEnabled() ? "on" : "off"}`;
+}
 export const isSynced = (t: string): t is SyncTable => (SYNCED as string[]).includes(t);
 
 // ---------- value mapping ----------
@@ -51,6 +58,15 @@ const A24_FROM_ZOHO: Record<string, string> = {
   "Application Received": "Requested", "Under Review": "In Onboarding", "In Progress": "In Onboarding",
   "Active (Policy Holder)": "Approved", "Active (Partnership)": "Approved", "Active (Collaborator)": "Approved", Approved: "Approved",
   Denied: "Denied", Cancelled: "Not Requested",
+};
+
+/**
+ * Zoho's membership status (derived there from Subscriptions) → the app's status, used only
+ * when a member first arrives from Zoho. After that the app manages its own status.
+ */
+export const STATUS_FROM_ZOHO: Record<string, string> = {
+  Active: "Active", Trialing: "Active", "Past Due": "Unpaid", Unpaid: "Unpaid",
+  Cancelled: "Cancelled", Expired: "Cancelled", Ended: "Cancelled",
 };
 
 const LEAD_TYPE_TO_ZOHO: Record<string, string> = { "Group Membership": "Group", "Month-to-Month Membership": "Member" };
@@ -167,8 +183,14 @@ async function toZoho(table: SyncTable, row: Row, only: string[] | null): Promis
   return out;
 }
 
-/** App columns from a Zoho record. Only fields present in the record are returned. */
-async function fromZoho(table: SyncTable, rec: zoho.ZohoRecord): Promise<Record<string, unknown>> {
+type Resolve = (table: SyncTable, zohoId: string) => Promise<string | null>;
+const viaLinks: Resolve = async (t, zid) => (await rowForZoho(t, zid))?.id ?? null;
+
+/**
+ * App columns from a Zoho record. Only fields present in the record are returned.
+ * `resolve` turns a Zoho lookup ID (group account, group leader) into an app row ID.
+ */
+export async function fromZoho(table: SyncTable, rec: zoho.ZohoRecord, resolve: Resolve = viaLinks): Promise<Record<string, unknown>> {
   const out: Record<string, unknown> = {};
   for (const f of FIELDS[table]) {
     if (f.pushOnly || !(f.zoho in rec)) continue;
@@ -182,23 +204,34 @@ async function fromZoho(table: SyncTable, rec: zoho.ZohoRecord): Promise<Record<
   if (table === "members" && out.membership_type === "Collaborator" && (rec.Account_Name as { id?: string } | null)?.id) out.membership_type = "Group";
   if (table === "members" && "Account_Name" in rec) {
     const acc = rec.Account_Name as { id?: string } | null;
-    out.group_id = acc?.id ? (await rowForZoho("groups", acc.id))?.id ?? undefined : null;
+    out.group_id = acc?.id ? (await resolve("groups", acc.id)) ?? undefined : null;
     if (out.group_id === undefined) delete out.group_id;
   }
   if (table === "groups" && "Billing_Contact" in rec) {
     const c = rec.Billing_Contact as { id?: string } | null;
-    const m = c?.id ? await rowForZoho("members", c.id) : null;
-    if (m || !c) out.contact_member_id = m?.id ?? null;
+    const m = c?.id ? await resolve("members", c.id) : null;
+    if (m || !c) out.contact_member_id = m ?? null;
   }
   return out;
 }
 
 /** Fields the catch-up reads with COQL (max 50 per query). */
-const SELECT: Record<SyncTable, string[]> = {
-  members: [...new Set([...MEMBER_FIELDS.filter((f) => !f.pushOnly).map((f) => f.zoho), "Account_Name", "App_Record_ID", "Modified_Time"])],
+export const SELECT: Record<SyncTable, string[]> = {
+  members: [...new Set([...MEMBER_FIELDS.filter((f) => !f.pushOnly).map((f) => f.zoho), "Account_Name", "Membership_Status", "App_Record_ID", "Modified_Time"])],
   leads: [...new Set([...LEAD_FIELDS.map((f) => f.zoho), "App_Record_ID", "Modified_Time"])],
   groups: ["Account_Name", "Account_Type", "Billing_Contact", "App_Record_ID", "Modified_Time"],
 };
+
+/** `wanted` minus fields this org doesn't have (COQL rejects unknown columns). Cached per module. */
+const fieldCache = new Map<string, Set<string>>();
+export async function existingFields(module: string, wanted: string[]): Promise<string[]> {
+  let have = fieldCache.get(module);
+  if (!have) {
+    have = new Set((await zoho.listFields(module)).map((f) => String((f as { api_name?: unknown }).api_name)));
+    fieldCache.set(module, have);
+  }
+  return wanted.filter((f) => have!.has(f));
+}
 
 // ---------- bookkeeping (zoho_links / zoho_state) ----------
 type Link = { id: string; zoho_id?: string | null; status?: string; error?: string | null };
@@ -311,7 +344,8 @@ export async function pullRecord(module: string, recOrId: zoho.ZohoRecord | stri
   } else {
     if (table === "groups") data.group_code = `Z${zohoId.slice(-6)}`; // invite code for groups created in Zoho
     if (table !== "groups" && !data.first_name) data.first_name = "(no name)";
-    if (table === "members") data.membership_status ??= "Inactive"; // status stays app-managed; Zoho's is derived from Subscriptions
+    // Status is app-managed after this; Zoho's (derived from Subscriptions) only seeds new rows.
+    if (table === "members") data.membership_status = STATUS_FROM_ZOHO[String(rec.Membership_Status ?? "")] ?? "Inactive";
     row = await db.rawInsert(table as Table, data);
     action = "insert";
   }
@@ -348,7 +382,8 @@ export async function catchUp(opts: { fullPull?: boolean; limit?: number } = {})
     const key = `pull:${mod}`;
     const since = opts.fullPull ? "1970-01-01T00:00:00+00:00" : await getState(key);
     if (!since) { await setState(key, new Date().toISOString().replace(/\.\d+Z$/, "+00:00")); report[mod] = "cursor started"; continue; }
-    const { data } = await zoho.coql(`select ${SELECT[table].join(", ")} from ${mod} where Modified_Time > ${zoho.coqlValue(since)} order by Modified_Time asc limit ${limit}`);
+    const fields = await existingFields(mod, SELECT[table]);
+    const { data } = await zoho.coql(`select ${fields.join(", ")} from ${mod} where Modified_Time > ${zoho.coqlValue(since)} order by Modified_Time asc limit ${limit}`);
     const counts = { insert: 0, update: 0, none: 0, failed: 0 };
     let cursor = since;
     for (const rec of data) {

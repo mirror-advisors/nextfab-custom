@@ -1,0 +1,101 @@
+// One-time copy of Zoho records into the app (no sync links, no writes to Zoho). Used to try
+// the staff console on real data, and as the go-live backfill. Safe to run again: existing
+// rows are found by email (members, leads) or group code (groups) and left as they are.
+//
+// Reads with COQL in pages of 2,000, ordered by Created_Time. Groups first, so members can be
+// placed in their group. Writes are raw (no audit, no push back to Zoho).
+import "server-only";
+import { db, DuplicateError, normEmail } from "./store";
+import * as zoho from "./zoho";
+import { existingFields, fromZoho, SELECT, STATUS_FROM_ZOHO } from "./zoho-sync";
+
+type Counts = { read: number; inserted: number; existing: number; failed: number };
+const PAGE = 2000;
+/** Zoho account types that are memberships (the app's "groups"); other accounts are vendors, press, etc. */
+const GROUP_TYPES = ["Group", "Subtenant", "Partnership"];
+
+/** Run `fn` over `items`, `n` at a time. */
+async function pool<T>(items: T[], n: number, fn: (x: T) => Promise<void>) {
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => { while (i < items.length) await fn(items[i++]); }));
+}
+
+async function* pages(module: string, fields: string[], where = "id is not null") {
+  for (let offset = 0; ; offset += PAGE) {
+    const { data, more } = await zoho.coql(`select ${fields.join(", ")} from ${module} where ${where} order by Created_Time asc limit ${offset}, ${PAGE}`);
+    if (data.length) yield data;
+    if (!more || !data.length) return;
+  }
+}
+
+/** Counts only: what an import would read. */
+export async function importPreview() {
+  const out: Record<string, number> = {};
+  for (const [label, q] of [
+    ["members", "select COUNT(id) from Contacts where id is not null"],
+    ["leads", "select COUNT(id) from Leads where id is not null"],
+    ["groups", `select COUNT(id) from Accounts where Account_Type in (${GROUP_TYPES.map(zoho.coqlValue).join(", ")})`],
+    ["accounts (all types)", "select COUNT(id) from Accounts where id is not null"],
+  ] as const) {
+    const { data } = await zoho.coql(q);
+    out[label] = Number(data[0]?.["COUNT(id)"] ?? 0);
+  }
+  return out;
+}
+
+export async function importFromZoho(opts: { members?: boolean; leads?: boolean; groups?: boolean; log?: (s: string) => void } = {}) {
+  const log = opts.log ?? (() => {});
+  const groupIds = new Map<string, string>(); // Zoho account id → app group id
+  const report: Record<string, Counts> = {};
+  const resolve = async (t: string, zid: string) => (t === "groups" ? groupIds.get(zid) ?? null : null);
+
+  if (opts.groups !== false) {
+    const c: Counts = (report.groups = { read: 0, inserted: 0, existing: 0, failed: 0 });
+    const where = `Account_Type in (${GROUP_TYPES.map(zoho.coqlValue).join(", ")})`;
+    for await (const page of pages("Accounts", await existingFields("Accounts", [...SELECT.groups, "Created_Time"]), where)) {
+      for (const rec of page) {
+        c.read++;
+        const code = `Z${String(rec.id).slice(-6)}`;
+        try {
+          const existing = await db.findOne("groups", { group_code: code });
+          if (existing) { groupIds.set(String(rec.id), existing.id); c.existing++; continue; }
+          const data = await fromZoho("groups", rec, resolve);
+          const row = await db.rawInsert("groups", { ...data, group_code: code });
+          groupIds.set(String(rec.id), row.id);
+          c.inserted++;
+        } catch (e) { c.failed++; log(`group ${rec.id}: ${(e as Error).message}`); }
+      }
+      log(`groups: ${JSON.stringify(c)}`);
+    }
+  }
+
+  for (const [table, module, on] of [["members", "Contacts", opts.members], ["leads", "Leads", opts.leads]] as const) {
+    if (on === false) continue;
+    const c: Counts = (report[table] = { read: 0, inserted: 0, existing: 0, failed: 0 });
+    const fields = await existingFields(module, [...new Set([...SELECT[table], "Created_Time"])]);
+    for await (const page of pages(module, fields)) {
+      await pool(page, 8, async (rec) => {
+        c.read++;
+        try {
+          const email = normEmail(rec.Email);
+          const data = await fromZoho(table, rec, resolve);
+          if (!data.first_name) data.first_name = "(no name)";
+          if (email && (await db.findOne(table, { email }))) { c.existing++; return; }
+          if (!email) {
+            // No email to match on: name (+ MM3 ID for members). Empty values are left out, as eq can't match NULL.
+            const eq = Object.fromEntries(Object.entries({ first_name: data.first_name, last_name: data.last_name, mmid: table === "members" ? data.mmid : null }).filter(([, v]) => v));
+            if (await db.findOne(table, eq)) { c.existing++; return; }
+          }
+          if (table === "members") data.membership_status = STATUS_FROM_ZOHO[String(rec.Membership_Status ?? "")] ?? "Inactive";
+          await db.rawInsert(table, data);
+          c.inserted++;
+        } catch (e) {
+          if (e instanceof DuplicateError) c.existing++;
+          else { c.failed++; log(`${table} ${rec.id}: ${(e as Error).message}`); }
+        }
+      });
+      log(`${table}: ${JSON.stringify(c)}`);
+    }
+  }
+  return report;
+}
