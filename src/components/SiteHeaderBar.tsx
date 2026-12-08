@@ -2,7 +2,15 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
-const LEFT: { label: string; href: string; sub: [string, string][] }[] = [
+export type HeaderNav = {
+  home: string;
+  left: { label: string; href: string; sub: [string, string][] }[];
+  right: { label: string; href: string }[];
+};
+
+// This app's mirror pages (prototype). SiteHeader swaps in nextfab.com's real pages where
+// members land after leaving the embedded form (the welcome page).
+const LEFT: HeaderNav["left"] = [
   { label: "About", href: "/#about", sub: [["About NextFab", "/#about"], ["Artisan Accelerator", "/#about"]] },
   { label: "Makerspace", href: "/#makerspace", sub: [["North Philadelphia", "/#makerspace"], ["Workshops", "/#makerspace"]] },
   { label: "Membership", href: "/join", sub: [["Take a Tour", "/tour"], ["Join", "/join"], ["Classes", "/join#classes"], ["Membership Agreement", "/join/membership-sign-up"], ["24-Hour Access", "/join/24-hour-access"]] },
@@ -22,7 +30,9 @@ export function Logo({ className = "h-7" }: { className?: string }) {
 export type HeaderBanner = { message: string; link_url: string | null; link_label: string | null };
 
 /** The header itself. Use the server `SiteHeader` wrapper, which loads the banner staff set in the console. */
-export default function SiteHeaderBar({ solid = false, banner }: { solid?: boolean; banner?: HeaderBanner | null }) {
+const MIRROR_NAV: HeaderNav = { home: "/", left: LEFT, right: RIGHT };
+
+export default function SiteHeaderBar({ solid = false, banner, nav = MIRROR_NAV }: { solid?: boolean; banner?: HeaderBanner | null; nav?: HeaderNav }) {
   const [open, setOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   useEffect(() => {
@@ -56,7 +66,7 @@ export default function SiteHeaderBar({ solid = false, banner }: { solid?: boole
       <nav className={`transition-colors ${scrolled || solid ? "bg-[rgba(0,22,33,0.95)]" : "bg-[rgba(0,22,33,0.84)]"} text-white`}>
         <div className="mx-auto flex h-[78px] max-w-[1400px] items-center px-4 lg:px-5">
           <ul className="hidden flex-1 items-center gap-10 text-[14.8px] uppercase lg:flex">
-            {LEFT.map((l) => (
+            {nav.left.map((l) => (
               <li key={l.label} className="group relative py-7">
                 <Link href={l.href} className="hover:text-nf-ice">{l.label}</Link>
                 <div className="invisible absolute left-0 top-full min-w-56 bg-[rgba(0,22,33,0.95)] py-3 opacity-0 transition group-focus-within:visible group-focus-within:opacity-100 group-hover:visible group-hover:opacity-100">
@@ -67,9 +77,9 @@ export default function SiteHeaderBar({ solid = false, banner }: { solid?: boole
               </li>
             ))}
           </ul>
-          <Link href="/" className="lg:mx-8"><Logo className="h-[26px] lg:h-[30px]" /></Link>
+          <Link href={nav.home} className="lg:mx-8"><Logo className="h-[26px] lg:h-[30px]" /></Link>
           <ul className="hidden flex-1 items-center justify-end gap-9 text-[14.8px] uppercase lg:flex">
-            {RIGHT.map((l) => (
+            {nav.right.map((l) => (
               <li key={l.label}><Link href={l.href} className="hover:text-nf-ice">{l.label}</Link></li>
             ))}
             <li>
@@ -82,7 +92,7 @@ export default function SiteHeaderBar({ solid = false, banner }: { solid?: boole
         </div>
         {open && (
           <ul className="border-t border-white/10 px-4 pb-4 uppercase lg:hidden">
-            {[...LEFT, ...RIGHT].map((l) => (
+            {[...nav.left, ...nav.right].map((l) => (
               <li key={l.label}>
                 <Link onClick={() => setOpen(false)} href={l.href} className="block py-3 text-sm">{l.label}</Link>
                 {l.label === "Membership" && "sub" in l && (

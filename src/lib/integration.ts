@@ -7,6 +7,7 @@ import Stripe from "stripe";
 import { db, normEmail, type Row } from "./store";
 import { PLANS, DISCOUNT_PLANS, type Coupon, type PlanId, type DiscountPlanId, type QuoteLine } from "./pricing";
 import catalog from "./stripe-catalog.json";
+import { mainResumeUrl } from "./main-site";
 
 const stripeKey = process.env.STRIPE_SECRET_KEY;
 export const stripe = stripeKey ? new Stripe(stripeKey) : null;
@@ -199,7 +200,7 @@ export async function runIntegration(signupId: string, opts: { returnUrl?: strin
     const successUrl = `${siteUrl()}/join/thank-you?t=${s.resume_token}&session_id={CHECKOUT_SESSION_ID}`;
     const cancelUrl = opts.returnUrl
       ? withParam(opts.returnUrl, "nf_resume", String(s.resume_token))
-      : `${siteUrl()}/join/membership-sign-up?resume=${s.resume_token}`;
+      : mainResumeUrl(String(s.resume_token));
     let checkoutUrl: string;
     let customerId = (member.stripe_customer_id as string) || null;
     let sessionId: string;

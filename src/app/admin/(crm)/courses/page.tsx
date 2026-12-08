@@ -4,7 +4,7 @@ import { requireStaff } from "@/lib/auth";
 import { db, DuplicateError } from "@/lib/store";
 import { courseStatus, slugify } from "@/lib/courses";
 import { coursePrice, money } from "@/lib/pricing";
-import { siteUrl } from "@/lib/integration";
+import { mainUrl } from "@/lib/main-site";
 import { Badge, PageHead, Table, fmtDate, statusTone } from "@/components/admin/ui";
 
 export default async function Courses({ searchParams }: { searchParams: Promise<{ e?: string }> }) {
@@ -81,7 +81,7 @@ export default async function Courses({ searchParams }: { searchParams: Promise<
                 </details>
               </td>
               <td className="px-4 py-3"><Badge tone={statusTone(st === "Completed" ? "inactive" : st)}>{st}</Badge></td>
-              <td className="px-4 py-3"><code className="select-all text-xs text-gray-500">{siteUrl()}/join/membership-sign-up?type=maker-series&amp;course={c.id}</code></td>
+              <td className="px-4 py-3"><code className="select-all text-xs text-gray-500">{mainUrl("signup", { type: "maker-series", course: c.id })}</code></td>
               <td className="px-4 py-3">
                 <form action={setStatus}>
                   <input type="hidden" name="id" value={c.id} />

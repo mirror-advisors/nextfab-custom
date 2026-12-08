@@ -31,8 +31,8 @@ const TERMS = `NEXTFAB MEMBERSHIP AGREEMENT (v2026-01)
 export type EmbedOptions = {
   /** The WordPress page the form sits on (validated on the server), or null if unknown. */
   returnUrl: string | null;
-  /** nextfab.com: links inside the form open there, in the whole tab. */
-  mainSite: string;
+  /** nextfab.com pages the form links to; they open in the whole tab. */
+  links: { junior: string; contact: string };
 };
 
 export default function SignupForm({ type, groups, courses, initial = {}, resume, embed }: {
@@ -287,14 +287,14 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
                 {groups.map((g) => <option key={g.id} value={g.id}>{g.name} ({g.code})</option>)}
               </select>
             </Field>
-            <p className="mt-4 bg-nf-mist p-4 text-sm leading-6">Group members aren&apos;t charged here — your organization&apos;s terms cover your membership. Adult members with any level of membership can add a junior member aged 10 to 17. <Link href={embed ? `${embed.mainSite}/join/junior-membership/` : "/join/junior"} target={embed ? "_top" : undefined} className="text-nf-blue underline">Learn more about junior memberships</Link>.</p>
+            <p className="mt-4 bg-nf-mist p-4 text-sm leading-6">Group members aren&apos;t charged here — your organization&apos;s terms cover your membership. Adult members with any level of membership can add a junior member aged 10 to 17. <Link href={embed ? embed.links.junior : "/join/junior"} target={embed ? "_top" : undefined} className="text-nf-blue underline">Learn more about junior memberships</Link>.</p>
           </Section>
         )}
 
         {type === "maker-series" && (
           <Section n={1} title="Choose your course">
             {courses.length === 0 ? (
-              <p className="bg-nf-mist p-4 text-sm">No Maker Series courses are open for registration right now. <Link className="text-nf-blue underline" href={embed ? `${embed.mainSite}/contact-us/` : "/#contact"} target={embed ? "_top" : undefined}>Contact us</Link> to join the interest list.</p>
+              <p className="bg-nf-mist p-4 text-sm">No Maker Series courses are open for registration right now. <Link className="text-nf-blue underline" href={embed ? embed.links.contact : "/#contact"} target={embed ? "_top" : undefined}>Contact us</Link> to join the interest list.</p>
             ) : (
               <div id="course_id" className="grid gap-3">
                 {courses.map((c) => (

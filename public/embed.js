@@ -69,7 +69,7 @@
         window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
       } else if (d.type === "nf:navigate" && typeof d.url === "string") {
         var url;
-        try { url = new URL(d.url); } catch (_) { return; }
+        try { url = new URL(d.url); } catch { return; }
         if (NAV_ORIGINS.indexOf(url.origin) === -1) return;
         frame.contentWindow.postMessage({ type: "nf:navigating" }, APP);
         window.location.href = url.href;

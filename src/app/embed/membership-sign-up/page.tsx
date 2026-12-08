@@ -1,6 +1,7 @@
 import SignupForm from "@/components/SignupForm";
 import { loadSignupPage } from "@/lib/signup-page";
 import { safeEmbedReturn } from "@/lib/embed-origins";
+import { mainUrl } from "@/lib/main-site";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "NextFab | Membership Agreement" };
@@ -11,7 +12,7 @@ export const metadata = { title: "NextFab | Membership Agreement" };
 export default async function EmbedSignupPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
   const { type, groups, courses, initial, alreadyPaid, resume } = await loadSignupPage(sp);
-  const mainSite = (process.env.MAIN_SITE_URL || "https://nextfab.com").replace(/\/+$/, "");
+  const links = { junior: mainUrl("junior"), contact: mainUrl("contact") };
 
   return (
     <main className="px-3 py-6 sm:px-4">
@@ -21,7 +22,7 @@ export default async function EmbedSignupPage({ searchParams }: { searchParams: 
         ) : (
           <SignupForm
             type={type} groups={groups} courses={courses} initial={initial} resume={resume}
-            embed={{ returnUrl: safeEmbedReturn(sp.return), mainSite }}
+            embed={{ returnUrl: safeEmbedReturn(sp.return), links }}
           />
         )}
       </div>

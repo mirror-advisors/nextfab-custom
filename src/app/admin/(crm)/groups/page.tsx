@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
 import { db, DuplicateError } from "@/lib/store";
-import { siteUrl } from "@/lib/integration";
+import { mainUrl } from "@/lib/main-site";
 import { Badge, PageHead, Table } from "@/components/admin/ui";
 
 export default async function Groups({ searchParams }: { searchParams: Promise<{ e?: string }> }) {
@@ -46,7 +46,7 @@ export default async function Groups({ searchParams }: { searchParams: Promise<{
               <td className="px-4 py-3 font-mono text-xs">{String(g.group_code)}</td>
               <td className="px-4 py-3">{count}{g.seats ? ` / ${g.seats}` : ""}</td>
               <td className="px-4 py-3">{g.is_subtenant ? <Badge tone="blue">Subtenant → thank-you page</Badge> : <Badge>Standard</Badge>}</td>
-              <td className="px-4 py-3"><code className="select-all text-xs text-gray-500">{siteUrl()}/join/membership-sign-up?type=group&amp;group={g.id}</code></td>
+              <td className="px-4 py-3"><code className="select-all text-xs text-gray-500">{mainUrl("signup", { type: "group", group: g.id })}</code></td>
             </tr>
           );
         })}
