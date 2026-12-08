@@ -7,6 +7,7 @@
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import BadgeStage from "@/components/onboarding/BadgeStage";
+import { mainUrl, resumeUrl } from "@/lib/main-site";
 
 export const MEMBER_SERVICES = "member-services@nextfab.com";
 
@@ -69,7 +70,7 @@ export function NotYet({ name, t }: { name: string; t?: string }) {
       <h1 className="font-display text-[clamp(34px,6vw,52px)] font-semibold leading-[1.02] text-nf-navy">Almost there{name && `, ${name}`}</h1>
       <p className="mt-4 max-w-[38ch] text-[17px] leading-7 text-[#3d5360]">We haven&apos;t seen your payment come through yet. If you just paid, give it a minute and refresh. Your agreement is saved, so nothing is lost.</p>
       <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-3">
-        {t && <Link href={`/join/membership-sign-up?resume=${encodeURIComponent(t)}`} className="nf-btn">Finish payment</Link>}
+        {t && <a href={resumeUrl(t)} className="nf-btn">Finish payment</a>}
         <a href={`mailto:${MEMBER_SERVICES}`} className="font-medium text-nf-blue underline underline-offset-4">Email Member Services</a>
       </div>
     </>
@@ -99,7 +100,8 @@ export default function ThankYouScreen({ view, name, fullName, planLabel, email,
 
   return (
     <div className="flex min-h-dvh flex-col overflow-x-clip bg-white">
-      <SiteHeader solid />
+      {/* Members arrive here from the form on nextfab.com, so every link goes back there. */}
+      <SiteHeader solid mainSite />
       <main className="relative flex flex-1 flex-col px-4 pb-2 pt-3 sm:px-6 sm:py-3">
         {banner && <div className="mx-auto mb-4 flex w-full max-w-6xl justify-center">{banner}</div>}
 
@@ -107,7 +109,7 @@ export default function ThankYouScreen({ view, name, fullName, planLabel, email,
           <div className="mx-auto my-auto w-full max-w-xl py-10">
             <h1 className="font-display text-[clamp(34px,6vw,52px)] font-semibold leading-[1.02] text-nf-navy">Thanks for joining NextFab</h1>
             <p className="mt-4 text-[17px] leading-7 text-[#3d5360]">We couldn&apos;t find that sign-up link. If you just signed up, email <a className="text-nf-blue underline underline-offset-4" href={`mailto:${MEMBER_SERVICES}`}>{MEMBER_SERVICES}</a> and we&apos;ll sort it out.</p>
-            <div className="mt-7"><Link href="/" className="nf-btn">Back to home</Link></div>
+            <div className="mt-7"><a href={mainUrl("home")} className="nf-btn">Back to home</a></div>
           </div>
         ) : (
           <div className="mx-auto my-auto grid w-full max-w-6xl items-center gap-3 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] md:gap-10">
@@ -148,12 +150,12 @@ export default function ThankYouScreen({ view, name, fullName, planLabel, email,
 
                   <div className="wl-in mt-4 sm:mt-6" style={{ animationDelay: ".6s" }}>
                     <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
-                      {portalReady ? <Link href="/portal/login" className="nf-btn">Open your member portal</Link> : <Link href="/" className="nf-btn">Back to home</Link>}
-                      {view === "member" && <Link href="/join/junior" className="hidden font-medium text-nf-blue underline underline-offset-4 sm:inline">Add a junior member</Link>}
+                      {portalReady ? <Link href="/portal/login" className="nf-btn">Open your member portal</Link> : <a href={mainUrl("home")} className="nf-btn">Back to home</a>}
+                      {view === "member" && <a href={mainUrl("junior")} className="hidden font-medium text-nf-blue underline underline-offset-4 sm:inline">Add a junior member</a>}
                     </div>
                     <p className="mt-2.5 text-[13px] leading-5 text-[#5b6f7a]">
                       {portalReady ? <>Sign in with <span className="break-words font-medium text-nf-navy">{email}</span> to see your plan, card and requests. </> : <>Member sign-in by email is coming soon. </>}
-                      {view === "member" && <span className="sm:hidden"><Link href="/join/junior" className="text-nf-blue underline underline-offset-4">Add a junior member</Link>. </span>}
+                      {view === "member" && <span className="sm:hidden"><a href={mainUrl("junior")} className="text-nf-blue underline underline-offset-4">Add a junior member</a>. </span>}
                       Questions? <a className="text-nf-blue underline underline-offset-4" href={`mailto:${MEMBER_SERVICES}`}>Email Member Services</a>.
                     </p>
                   </div>

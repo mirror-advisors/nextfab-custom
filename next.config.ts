@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { frameAncestors } from "./src/lib/embed-origins";
 
 const nextConfig: NextConfig = {
   experimental: {
@@ -13,7 +14,15 @@ const nextConfig: NextConfig = {
         headers: [
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
-          { key: "X-Frame-Options", value: "SAMEORIGIN" },
+        ],
+      },
+      // Nothing may be framed by another site, except the embeddable forms under /embed.
+      { source: "/:path((?!embed(?:/|$)).*)", headers: [{ key: "X-Frame-Options", value: "SAMEORIGIN" }] },
+      {
+        source: "/embed/:path*",
+        headers: [
+          { key: "Content-Security-Policy", value: `frame-ancestors ${frameAncestors()}` },
+          { key: "X-Robots-Tag", value: "noindex" },
         ],
       },
       // Staff pages never belong in search results.

@@ -1,18 +1,10 @@
 import SiteHeader from "@/components/SiteHeader";
-import SignupForm, { type SignupInitial } from "@/components/SignupForm";
-import { ADDONS, PLANS, parseSignupType, SIGNUP_TYPES } from "@/lib/pricing";
-import { openCourses, sortedGroups } from "@/lib/courses";
-import { db } from "@/lib/store";
+import SignupForm from "@/components/SignupForm";
+import { SIGNUP_TYPES } from "@/lib/pricing";
+import { loadSignupPage } from "@/lib/signup-page";
 
 export const dynamic = "force-dynamic";
 
-// Only these columns go back to the browser when a sign-up is resumed (not IPs, Stripe IDs or file paths).
-const RESUME_FIELDS = [
-  "plan", "discount_type", "discount_plan", "discount_proof_link", "coupon_code", "group_id", "course_id",
-  "first_name", "last_name", "preferred_name", "email", "phone", "dob",
-  "address_line1", "address_line2", "city", "state", "postal_code", "country", "ec_first_name", "ec_last_name", "ec_phone",
-  "addon_credits", "addon_adobe", "addon_shipping", "addon_access24",
-];
 export const metadata = { title: "NextFab | Membership Agreement" };
 
 const COPY = {
@@ -22,24 +14,7 @@ const COPY = {
 };
 
 export default async function SignupPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  const sp = await searchParams;
-  const [groups, courses] = await Promise.all([sortedGroups(), openCourses()]);
-
-  // Resume via an unguessable token (Zoho used the raw record ID in the URL).
-  const resumed = sp.resume ? await db.findOne("signups", { resume_token: sp.resume }) : null;
-  const type = resumed ? parseSignupType(String(resumed.type)) : parseSignupType(sp.type);
-
-  const initial: SignupInitial = {};
-  if (resumed && resumed.status !== "paid") {
-    for (const k of RESUME_FIELDS) { const val = resumed[k]; if (val !== null && val !== undefined && typeof val !== "object") initial[k] = String(val); }
-    initial.hasPhoto = String(Boolean(resumed.photo_path));
-    initial.hasProof = String(Boolean(resumed.discount_proof_path));
-  } else {
-    if (sp.plan && Object.hasOwn(PLANS, sp.plan)) initial.plan = sp.plan;
-    if (sp.addon && Object.hasOwn(ADDONS, sp.addon)) initial[`addon_${sp.addon}`] = "true";
-    if (sp.course) initial.course_id = sp.course;
-    if (sp.group) initial.group_id = sp.group;
-  }
+  const { type, groups, courses, initial, alreadyPaid, resume } = await loadSignupPage(await searchParams);
 
   return (
     <>
@@ -54,10 +29,10 @@ export default async function SignupPage({ searchParams }: { searchParams: Promi
       </section>
       <main className="nf-dots px-4 py-12">
         <div className="mx-auto max-w-6xl">
-          {resumed?.status === "paid" ? (
+          {alreadyPaid ? (
             <p className="bg-white p-8 text-center shadow-sm">This sign-up is already complete. Welcome to NextFab!</p>
           ) : (
-            <SignupForm type={type} groups={groups} courses={courses} initial={initial} resume={resumed ? sp.resume : undefined} />
+            <SignupForm type={type} groups={groups} courses={courses} initial={initial} resume={resume} />
           )}
         </div>
       </main>

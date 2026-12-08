@@ -4,6 +4,7 @@ import { groupRoster, requireMember } from "@/lib/portal-member";
 import { requestRemoveFromGroupAction } from "@/app/portal/actions";
 import { requestError } from "@/lib/portal-errors";
 import { Alert, GhostLink, Panel, Pill, toneFor } from "@/components/portal/ui";
+import { signupUrl } from "@/lib/main-site";
 
 export default async function Group({ searchParams }: { searchParams: Promise<{ requested?: string; error?: string }> }) {
   const me = await requireMember();
@@ -20,7 +21,7 @@ export default async function Group({ searchParams }: { searchParams: Promise<{ 
       </div>
       {requested && <Alert tone="blue" title="Request sent">Member Services will confirm the removal and reply on your home page.</Alert>}
       {requestError(error) && <Alert tone="red" title="Request not sent">{requestError(error)}</Alert>}
-      <Panel title={`Members (${roster.length})`} action={<a href="/join/membership-sign-up?type=group" className="nf-btn text-sm">Invite link</a>}>
+      <Panel title={`Members (${roster.length})`} action={<a href={signupUrl({ type: "group", group: me.groupId ?? undefined })} className="nf-btn text-sm">Invite link</a>}>
         <ul className="divide-y divide-[#eef2f4]">
           {roster.map((r) => (
             <li key={r.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-sm">

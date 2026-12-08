@@ -7,6 +7,9 @@ import Stripe from "stripe";
 import { db, normEmail, type Row } from "./store";
 import { PLANS, DISCOUNT_PLANS, type Coupon, type PlanId, type DiscountPlanId, type QuoteLine } from "./pricing";
 import catalog from "./stripe-catalog.json";
+import { resumeUrl, siteUrl } from "./main-site";
+
+export { siteUrl };
 
 const stripeKey = process.env.STRIPE_SECRET_KEY;
 export const stripe = stripeKey ? new Stripe(stripeKey) : null;
@@ -15,13 +18,6 @@ export const stripeMode = stripeKey ? (stripeKey.startsWith("sk_live") ? "live" 
 /** An error whose message is safe and useful to show the member (not a system failure). */
 export class UserFacingError extends Error {}
 
-export function siteUrl() {
-  // Stripe sends members back here after paying, so it must be the real site in production.
-  if (process.env.NEXT_PUBLIC_SITE_URL) return process.env.NEXT_PUBLIC_SITE_URL.replace(/\/$/, "");
-  const vercel = process.env.VERCEL_ENV === "production" ? process.env.VERCEL_PROJECT_PRODUCTION_URL : process.env.VERCEL_URL;
-  if (vercel) return `https://${vercel}`;
-  return "http://localhost:3005";
-}
 
 // ---- Stripe catalog: our quote line keys → Stripe Price IDs (lookup_key "nf_<key>") ----
 type CatalogEntry = { name: string; amount: number; interval?: "month"; interval_count?: number };
@@ -169,7 +165,12 @@ async function upsertMember(s: Row): Promise<{ member: Row; created: boolean }> 
   return { member, created: true };
 }
 
-export async function runIntegration(signupId: string): Promise<{ redirect: string; signup: Row }> {
+/**
+ * `opts.returnUrl`: the nextfab.com page the form is embedded on (already checked by
+ * safeEmbedReturn). Stripe's "back" link then returns there, and embed.js hands the
+ * nf_resume token to the iframe so the member's entries come back.
+ */
+export async function runIntegration(signupId: string, opts: { returnUrl?: string | null } = {}): Promise<{ redirect: string; signup: Row }> {
   let s = (await db.get("signups", signupId))!;
   // A paid sign-up is final: re-running it must not reset it to "pending" or "error".
   if (s.status === "paid" || s.status === "complete") return { redirect: `/join/thank-you?t=${s.resume_token}`, signup: s };
@@ -186,7 +187,9 @@ export async function runIntegration(signupId: string): Promise<{ redirect: stri
     }
 
     const successUrl = `${siteUrl()}/join/thank-you?t=${s.resume_token}&session_id={CHECKOUT_SESSION_ID}`;
-    const cancelUrl = `${siteUrl()}/join/membership-sign-up?resume=${s.resume_token}`;
+    // Stripe's back link reopens the form with the member's entries: the WordPress page the
+    // form was embedded on (token in the fragment, see resumeUrl), or the sign-up page.
+    const cancelUrl = resumeUrl(String(s.resume_token), opts.returnUrl ?? undefined);
     let checkoutUrl: string;
     let customerId = (member.stripe_customer_id as string) || null;
     let sessionId: string;

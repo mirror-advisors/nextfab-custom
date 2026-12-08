@@ -2,7 +2,8 @@
 // Every money action takes an idempotency key (from the form that triggered it), so a
 // double-click or a re-submitted form never refunds, charges or creates twice.
 import Stripe from "stripe";
-import { stripe, stripeMode, siteUrl, catalogPrices, productId, catalogNames, runIntegration } from "./integration";
+import { mainUrl } from "./main-site";
+import { stripe, stripeMode, catalogPrices, productId, catalogNames, runIntegration } from "./integration";
 import { db, type Row } from "./store";
 
 export { stripeMode };
@@ -159,7 +160,7 @@ export async function cardUpdateLink(customerId: string) {
   const session = await s.billingPortal.sessions.create({
     customer: customerId,
     configuration,
-    return_url: `${siteUrl()}/`,
+    return_url: mainUrl("home"),
     flow_data: { type: "payment_method_update" },
   });
   return session.url;
