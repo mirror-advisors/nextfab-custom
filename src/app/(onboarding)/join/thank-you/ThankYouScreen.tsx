@@ -7,7 +7,7 @@
 import Link from "next/link";
 import SiteHeader from "@/components/SiteHeader";
 import BadgeStage from "@/components/onboarding/BadgeStage";
-import { mainResumeUrl, mainUrl } from "@/lib/main-site";
+import { mainUrl, resumeUrl } from "@/lib/main-site";
 
 export const MEMBER_SERVICES = "member-services@nextfab.com";
 
@@ -70,7 +70,7 @@ export function NotYet({ name, t }: { name: string; t?: string }) {
       <h1 className="font-display text-[clamp(34px,6vw,52px)] font-semibold leading-[1.02] text-nf-navy">Almost there{name && `, ${name}`}</h1>
       <p className="mt-4 max-w-[38ch] text-[17px] leading-7 text-[#3d5360]">We haven&apos;t seen your payment come through yet. If you just paid, give it a minute and refresh. Your agreement is saved, so nothing is lost.</p>
       <div className="mt-7 flex flex-wrap items-center gap-x-6 gap-y-3">
-        {t && <a href={mainResumeUrl(t)} className="nf-btn">Finish payment</a>}
+        {t && <a href={resumeUrl(t)} className="nf-btn">Finish payment</a>}
         <a href={`mailto:${MEMBER_SERVICES}`} className="font-medium text-nf-blue underline underline-offset-4">Email Member Services</a>
       </div>
     </>

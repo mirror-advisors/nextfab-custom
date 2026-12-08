@@ -24,19 +24,26 @@ function post(msg: Record<string, unknown>) {
 /** Starts the bridge. Returns a cleanup function. Call once, from the embed layout. */
 export function startEmbedBridge(root: HTMLElement): () => void {
   if (!inFrame()) return () => {};
-  const onMessage = (e: MessageEvent) => {
-    if (e.source !== window.parent || typeof e.data !== "object" || !e.data) return;
-    const type = String((e.data as { type?: unknown }).type ?? "");
-    if (type === "nf:hello") parentListening = true;
-    for (const w of waiters) w(type);
-  };
-  window.addEventListener("message", onMessage);
-
   let last = 0;
   const report = () => {
     const h = Math.ceil(root.getBoundingClientRect().height);
     if (h > 0 && h !== last) { last = h; post({ type: "nf:height", height: h }); }
   };
+  const onMessage = (e: MessageEvent) => {
+    if (e.source !== window.parent || typeof e.data !== "object" || !e.data) return;
+    const type = String((e.data as { type?: unknown }).type ?? "");
+    if (type === "nf:hello" && !parentListening) {
+      // The parent sizes the frame to fit from now on, so drop our own scrollbar. Until then
+      // (or if embed.js never connects) the frame scrolls, so nothing below the fold is lost.
+      parentListening = true;
+      document.documentElement.style.overflow = "hidden";
+      last = 0;
+      report();
+    }
+    for (const w of waiters) w(type);
+  };
+  window.addEventListener("message", onMessage);
+
   const ro = new ResizeObserver(report);
   ro.observe(root);
   post({ type: "nf:ready" });

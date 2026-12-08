@@ -98,16 +98,18 @@ Code: `src/lib/ai.ts` (Gemini calls, model fallback when one is busy, saved resu
 nextfab.com is WordPress and shows the sign-up form in an iframe. The pages under `/embed` are the form on its own, without this mirror's header, hero or footer. Paste this into a **Custom HTML** block on the WordPress page:
 
 ```html
-<div data-nextfab-form="membership-sign-up" data-type="membership"></div>
+<div data-nextfab-form="membership-sign-up" data-type="membership" data-app="https://nextfab-custom.vercel.app"></div>
 <script src="https://nextfab-custom.vercel.app/embed.js" async></script>
 ```
 
+- `data-app`: where the form is hosted. Keep it even though the script can work it out: WordPress speed plugins (WP Rocket "delay JS", Cloudflare Rocket Loader, JS combining) can hide or move the script tag. Without it in that case, nothing loads and the browser console says so.
 - `data-type`: `membership`, `group` or `maker-series`. A `?type=` in the page URL wins, and `plan`, `addon`, `course` and `group` in the page URL are passed through, so existing links keep working.
 - `data-scroll-offset`: how far below a sticky site header to scroll to (default 100 px).
-- **What the script does:** grows the iframe to fit the form, so there's no inner scrollbar; scrolls the page to the first error; opens Stripe in the whole tab (Stripe refuses to load inside an iframe); and when someone leaves Stripe without paying, brings them back to the same WordPress page with their entries filled in (`?nf_resume=`).
+- **What the script does:** grows the iframe to fit the form, so there's no inner scrollbar (until the form reports its height, the iframe scrolls, so nothing is cut off on phones); scrolls the page to the first error; opens Stripe in the whole tab (Stripe refuses to load inside an iframe); and when someone leaves Stripe without paying, brings them back to the same WordPress page with their entries filled in. The token that reopens their entries travels in the fragment (`#nf_resume=`), which browsers don't send to servers and analytics tags don't record, and the script removes it from the address bar.
 - **Without the script**, a plain `<iframe src="https://nextfab-custom.vercel.app/embed/membership-sign-up?type=membership">` still works, but it has a fixed height with its own scrollbar.
 - **Who may embed it:** set `EMBED_ALLOWED_ORIGINS` to every site that shows the form, e.g. `https://nextfab.com,https://www.nextfab.com` plus any WordPress staging site. It is sent as `frame-ancestors`, and it is also the only place Stripe's "back" link may point. Every other page still refuses to be framed. The header is fixed at build time, so **redeploy after changing it**.
-- **After payment**, members land on this app's welcome page (`/join/thank-you`). Everything members are sent to from there goes to `MAIN_SITE_URL` (default `https://nextfab.com`, pages listed in `src/lib/main-site.ts`): the welcome page's header and buttons, "Finish payment", Stripe's back link when the form wasn't embedded (staff **Retry**, payment links), the card-update page's return link, and the group invite and course registration links staff copy from the console. This app's own public pages stay only as the prototype mirror.
+- **After payment**, members land on this app's welcome page (`/join/thank-you`). Links from there, and the card-update page's return link, go to `MAIN_SITE_URL` (default `https://nextfab.com`, pages listed in `src/lib/main-site.ts`). This app's own public pages stay only as the prototype mirror.
+- **Sign-up links** ("Finish payment", Stripe's back link when the form wasn't embedded, staff **Retry**, the group invite and course links in the console and portal) stay on this app's `/join/membership-sign-up` until **`SIGNUP_EMBED_LIVE=1`**. Set it only after the WordPress page shows the embed: until then, nextfab.com's sign-up page still loads the old Zoho form, and members sent there would lose their entries.
 
 ## What changed from the Zoho setup
 

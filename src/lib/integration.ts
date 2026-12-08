@@ -7,28 +7,17 @@ import Stripe from "stripe";
 import { db, normEmail, type Row } from "./store";
 import { PLANS, DISCOUNT_PLANS, type Coupon, type PlanId, type DiscountPlanId, type QuoteLine } from "./pricing";
 import catalog from "./stripe-catalog.json";
-import { mainResumeUrl } from "./main-site";
+import { resumeUrl, siteUrl } from "./main-site";
+
+export { siteUrl };
 
 const stripeKey = process.env.STRIPE_SECRET_KEY;
 export const stripe = stripeKey ? new Stripe(stripeKey) : null;
 export const stripeMode = stripeKey ? (stripeKey.startsWith("sk_live") ? "live" : "test") : "mock";
 
-function withParam(url: string, key: string, value: string) {
-  const u = new URL(url);
-  u.searchParams.set(key, value);
-  return u.toString();
-}
-
 /** An error whose message is safe and useful to show the member (not a system failure). */
 export class UserFacingError extends Error {}
 
-export function siteUrl() {
-  // Stripe sends members back here after paying, so it must be the real site in production.
-  if (process.env.NEXT_PUBLIC_SITE_URL) return process.env.NEXT_PUBLIC_SITE_URL.replace(/\/$/, "");
-  const vercel = process.env.VERCEL_ENV === "production" ? process.env.VERCEL_PROJECT_PRODUCTION_URL : process.env.VERCEL_URL;
-  if (vercel) return `https://${vercel}`;
-  return "http://localhost:3005";
-}
 
 // ---- Stripe catalog: our quote line keys → Stripe Price IDs (lookup_key "nf_<key>") ----
 type CatalogEntry = { name: string; amount: number; interval?: "month"; interval_count?: number };
@@ -198,9 +187,9 @@ export async function runIntegration(signupId: string, opts: { returnUrl?: strin
     }
 
     const successUrl = `${siteUrl()}/join/thank-you?t=${s.resume_token}&session_id={CHECKOUT_SESSION_ID}`;
-    const cancelUrl = opts.returnUrl
-      ? withParam(opts.returnUrl, "nf_resume", String(s.resume_token))
-      : mainResumeUrl(String(s.resume_token));
+    // Stripe's back link reopens the form with the member's entries: the WordPress page the
+    // form was embedded on (token in the fragment, see resumeUrl), or the sign-up page.
+    const cancelUrl = resumeUrl(String(s.resume_token), opts.returnUrl ?? undefined);
     let checkoutUrl: string;
     let customerId = (member.stripe_customer_id as string) || null;
     let sessionId: string;

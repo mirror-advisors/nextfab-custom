@@ -5,7 +5,7 @@ import { db } from "@/lib/store";
 import { can, requireStaff } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { stripe } from "@/lib/integration";
-import { mainUrl } from "@/lib/main-site";
+import { signupUrl } from "@/lib/main-site";
 import { applyRequest, createRequest } from "@/lib/requests";
 import ConfirmSubmit from "@/components/admin/ConfirmSubmit";
 import CopyLink from "@/components/admin/CopyLink";
@@ -28,7 +28,7 @@ export default async function GroupDetail({ params, searchParams }: { params: Pr
   const roster = (await db.list("members", { eq: { group_id: id } })).sort((a, b) => String(a.last_name).localeCompare(String(b.last_name)));
   const statuses = await Promise.all(roster.map((m) => subStatus(m.stripe_customer_id)));
   const contact = roster.find((m) => m.id === g.contact_member_id) ?? null;
-  const invite = mainUrl("signup", { type: "group", group: g.id });
+  const invite = signupUrl({ type: "group", group: g.id });
   const back = `/admin/groups/${id}`;
   const active = roster.filter((m) => m.membership_status === "Active").length;
 

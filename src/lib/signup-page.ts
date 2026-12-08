@@ -23,7 +23,9 @@ export async function loadSignupPage(sp: Record<string, string | undefined>) {
   const type = resumed ? parseSignupType(String(resumed.type)) : parseSignupType(sp.type);
 
   const initial: SignupInitial = {};
-  if (resumed && resumed.status !== "paid") {
+  // A finished sign-up (paid, or a subtenant confirmed without payment) never reopens the form.
+  const done = resumed?.status === "paid" || resumed?.status === "complete";
+  if (resumed && !done) {
     for (const k of RESUME_FIELDS) { const val = resumed[k]; if (val !== null && val !== undefined && typeof val !== "object") initial[k] = String(val); }
     initial.hasPhoto = String(Boolean(resumed.photo_path));
     initial.hasProof = String(Boolean(resumed.discount_proof_path));
@@ -36,7 +38,7 @@ export async function loadSignupPage(sp: Record<string, string | undefined>) {
 
   return {
     type, groups, courses, initial,
-    alreadyPaid: resumed?.status === "paid",
+    alreadyPaid: done,
     resume: resumed ? sp.resume : undefined,
   };
 }
