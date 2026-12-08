@@ -93,6 +93,22 @@ Code: `src/lib/ai.ts` (Gemini calls, model fallback when one is busy, saved resu
 | `/admin/courses` | Maker Series course set-up, date rules, registration link, Close course |
 | `/admin/access24` | **New.** 24-hour access queue: safety calls, trainings, insurance certificate, approval checklist |
 
+## Embedding the sign-up form on nextfab.com
+
+nextfab.com is WordPress and shows the sign-up form in an iframe. The pages under `/embed` are the form on its own, without this mirror's header, hero or footer. Paste this into a **Custom HTML** block on the WordPress page:
+
+```html
+<div data-nextfab-form="membership-sign-up" data-type="membership"></div>
+<script src="https://FORM-HOST/embed.js" async></script>
+```
+
+- `data-type`: `membership`, `group` or `maker-series`. A `?type=` in the page URL wins, and `plan`, `addon`, `course` and `group` in the page URL are passed through, so existing links keep working.
+- `data-scroll-offset`: how far below a sticky site header to scroll to (default 100 px).
+- **What the script does:** grows the iframe to fit the form, so there's no inner scrollbar; scrolls the page to the first error; opens Stripe in the whole tab (Stripe refuses to load inside an iframe); and when someone leaves Stripe without paying, brings them back to the same WordPress page with their entries filled in (`?nf_resume=`).
+- **Without the script**, a plain `<iframe src="https://FORM-HOST/embed/membership-sign-up?type=membership">` still works, but it has a fixed height with its own scrollbar.
+- **Who may embed it:** set `EMBED_ALLOWED_ORIGINS` to every site that shows the form, e.g. `https://nextfab.com,https://www.nextfab.com` plus any WordPress staging site. It is sent as `frame-ancestors`, and it is also the only place Stripe's "back" link may point. Every other page still refuses to be framed.
+- **After payment**, members land on this app's welcome page (`/join/thank-you`), not back on WordPress. Links inside the form go to `MAIN_SITE_URL` (default `https://nextfab.com`).
+
 ## What changed from the Zoho setup
 
 1. **No iframe.** The sign-up form is part of the site. The Zoho embed on nextfab.com currently loads as a blank white box.

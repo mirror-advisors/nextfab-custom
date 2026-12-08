@@ -12,6 +12,12 @@ const stripeKey = process.env.STRIPE_SECRET_KEY;
 export const stripe = stripeKey ? new Stripe(stripeKey) : null;
 export const stripeMode = stripeKey ? (stripeKey.startsWith("sk_live") ? "live" : "test") : "mock";
 
+function withParam(url: string, key: string, value: string) {
+  const u = new URL(url);
+  u.searchParams.set(key, value);
+  return u.toString();
+}
+
 /** An error whose message is safe and useful to show the member (not a system failure). */
 export class UserFacingError extends Error {}
 
@@ -169,7 +175,12 @@ async function upsertMember(s: Row): Promise<{ member: Row; created: boolean }> 
   return { member, created: true };
 }
 
-export async function runIntegration(signupId: string): Promise<{ redirect: string; signup: Row }> {
+/**
+ * `opts.returnUrl`: the nextfab.com page the form is embedded on (already checked by
+ * safeEmbedReturn). Stripe's "back" link then returns there, and embed.js hands the
+ * nf_resume token to the iframe so the member's entries come back.
+ */
+export async function runIntegration(signupId: string, opts: { returnUrl?: string | null } = {}): Promise<{ redirect: string; signup: Row }> {
   let s = (await db.get("signups", signupId))!;
   // A paid sign-up is final: re-running it must not reset it to "pending" or "error".
   if (s.status === "paid" || s.status === "complete") return { redirect: `/join/thank-you?t=${s.resume_token}`, signup: s };
@@ -186,7 +197,9 @@ export async function runIntegration(signupId: string): Promise<{ redirect: stri
     }
 
     const successUrl = `${siteUrl()}/join/thank-you?t=${s.resume_token}&session_id={CHECKOUT_SESSION_ID}`;
-    const cancelUrl = `${siteUrl()}/join/membership-sign-up?resume=${s.resume_token}`;
+    const cancelUrl = opts.returnUrl
+      ? withParam(opts.returnUrl, "nf_resume", String(s.resume_token))
+      : `${siteUrl()}/join/membership-sign-up?resume=${s.resume_token}`;
     let checkoutUrl: string;
     let customerId = (member.stripe_customer_id as string) || null;
     let sessionId: string;

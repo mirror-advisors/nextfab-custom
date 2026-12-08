@@ -10,6 +10,7 @@ import { MSG, ageOn, checkFile, validateSignup, type FieldErrors } from "@/lib/v
 import { DateSelect, Field, PhoneInput } from "./fields";
 import { shrinkImage } from "@/lib/shrink-image";
 import SignaturePad from "./SignaturePad";
+import { openInTopWindow, scrollToElement, scrollToTop } from "@/lib/embed-client";
 
 type Group = { id: string; name: string; code: string; is_subtenant: boolean };
 type Course = { id: string; name: string; level: string; start_date: string; price: number };
@@ -26,13 +27,23 @@ const TERMS = `NEXTFAB MEMBERSHIP AGREEMENT (v2026-01)
 6. Media. NextFab may photograph activities in the space for promotional use; members may opt out in writing.
 7. Member ID. The photo provided will be printed on your member badge and used for access control.`;
 
-export default function SignupForm({ type, groups, courses, initial = {}, resume }: {
-  type: SignupType; groups: Group[]; courses: Course[]; initial?: SignupInitial; resume?: string;
+/** Set when the form is shown in an iframe on NextFab's own website (/embed/...). */
+export type EmbedOptions = {
+  /** The WordPress page the form sits on (validated on the server), or null if unknown. */
+  returnUrl: string | null;
+  /** nextfab.com: links inside the form open there, in the whole tab. */
+  mainSite: string;
+};
+
+export default function SignupForm({ type, groups, courses, initial = {}, resume, embed }: {
+  type: SignupType; groups: Group[]; courses: Course[]; initial?: SignupInitial; resume?: string; embed?: EmbedOptions;
 }) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [submitting, setSubmitting] = useState(false);
+  // Embedded only: if the browser won't let the iframe open Stripe itself, the member clicks this.
+  const [payLink, setPayLink] = useState<string | null>(null);
 
   const [plan, setPlan] = useState<PlanId | "">((initial.plan as PlanId) ?? "");
   const [discountType, setDiscountType] = useState(initial.discount_type ?? "");
@@ -135,7 +146,7 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
     if (Object.keys(errs).length) {
       const first = Object.keys(errs)[0];
       const el = document.getElementById(first);
-      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      scrollToElement(el);
       const focusable = el?.matches("input,select,textarea") ? el : el?.querySelector<HTMLElement>("input:not([type=hidden]),select,textarea,canvas,[tabindex]");
       focusable?.focus({ preventScroll: true });
       return;
@@ -151,7 +162,7 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
     if (total > 4 * 1024 * 1024) {
       setErrors({ _form: "Your files are too large to send together (4 MB in total). Use a smaller photo or a smaller proof file." });
       setSubmitting(false);
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      scrollToTop();
       return;
     }
     try {
@@ -159,17 +170,20 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
       if (res.status === 413) throw Object.assign(new Error("too large"), { tooLarge: true });
       const data = await res.json().catch(() => ({ ok: false, errors: { _form: res.status === 429 ? "Too many attempts. Wait a minute and try again." : "Something went wrong on our side. Your entries are still here. Please try again." } }));
       if (data.ok) {
-        if (data.redirect.startsWith("http")) window.location.href = data.redirect;
+        if (embed) {
+          // Stripe Checkout (and the welcome page) open in the whole tab, not inside the iframe.
+          if (!(await openInTopWindow(data.redirect))) setPayLink(new URL(data.redirect, window.location.href).href);
+        } else if (data.redirect.startsWith("http")) window.location.href = data.redirect;
         else router.push(data.redirect);
         return;
       }
       setErrors(data.errors ?? { _form: "Something went wrong. Please try again." });
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      scrollToTop();
     } catch (err) {
       setErrors({ _form: (err as { tooLarge?: boolean }).tooLarge
         ? "Your files are too large to upload. Use a smaller photo (under 4 MB) and try again."
         : "Network error. Your entries are still here. Please try again." });
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      scrollToTop();
     }
     setSubmitting(false);
   }
@@ -178,6 +192,7 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
   return (
     <form ref={formRef} onSubmit={onSubmit} noValidate className="grid gap-10 lg:grid-cols-[1fr_340px]">
       <input type="hidden" name="type" value={type} />
+      {embed?.returnUrl && <input type="hidden" name="embed_return" value={embed.returnUrl} />}
       {resume && <input type="hidden" name="resume" value={resume} />}
 
       <div className="bg-white p-5 shadow-sm sm:p-8">
@@ -268,14 +283,14 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
                 {groups.map((g) => <option key={g.id} value={g.id}>{g.name} ({g.code})</option>)}
               </select>
             </Field>
-            <p className="mt-4 bg-nf-mist p-4 text-sm leading-6">Group members aren&apos;t charged here — your organization&apos;s terms cover your membership. Adult members with any level of membership can add a junior member aged 10 to 17. <Link href="/join/junior" className="text-nf-blue underline">Learn more about junior memberships</Link>.</p>
+            <p className="mt-4 bg-nf-mist p-4 text-sm leading-6">Group members aren&apos;t charged here — your organization&apos;s terms cover your membership. Adult members with any level of membership can add a junior member aged 10 to 17. <Link href={embed ? `${embed.mainSite}/join/junior` : "/join/junior"} target={embed ? "_top" : undefined} className="text-nf-blue underline">Learn more about junior memberships</Link>.</p>
           </Section>
         )}
 
         {type === "maker-series" && (
           <Section n={1} title="Choose your course">
             {courses.length === 0 ? (
-              <p className="bg-nf-mist p-4 text-sm">No Maker Series courses are open for registration right now. <Link className="text-nf-blue underline" href="/#contact">Contact us</Link> to join the interest list.</p>
+              <p className="bg-nf-mist p-4 text-sm">No Maker Series courses are open for registration right now. <Link className="text-nf-blue underline" href={embed ? `${embed.mainSite}/#contact` : "/#contact"} target={embed ? "_top" : undefined}>Contact us</Link> to join the interest list.</p>
             ) : (
               <div id="course_id" className="grid gap-3">
                 {courses.map((c) => (
@@ -428,9 +443,15 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
             </div>
           )}
 
-          <button type="submit" disabled={submitting} className="nf-btn mt-6 w-full py-3 text-base uppercase tracking-wider">
-            {submitting ? "Saving…" : "Continue"}
-          </button>
+          {payLink ? (
+            <a href={payLink} target="_top" className="nf-btn mt-6 w-full py-3 text-center text-base uppercase tracking-wider">
+              Continue to secure payment
+            </a>
+          ) : (
+            <button type="submit" disabled={submitting} className="nf-btn mt-6 w-full py-3 text-base uppercase tracking-wider">
+              {submitting ? "Saving…" : "Continue"}
+            </button>
+          )}
           <p className="mt-3 text-center text-xs text-white/50">
             {quote.total > 0
               ? "You'll pay securely with Stripe on the next step."

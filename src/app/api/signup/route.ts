@@ -4,6 +4,7 @@ import { computeQuote, parseSignupType, type AddonId, type DiscountPlanId, type 
 import { validateSignup, checkFile, looksLikeAllowedFile } from "@/lib/validation";
 import { runIntegration, lookupCoupon, confirmCheckout, UserFacingError } from "@/lib/integration";
 import { rateLimit, clientIp } from "@/lib/rate-limit";
+import { safeEmbedReturn } from "@/lib/embed-origins";
 
 const isUuid = (v: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 async function realFile(f: File | null) {
@@ -165,7 +166,7 @@ export async function POST(req: Request) {
     : await db.insert("signups", { ...record, resume_token: newToken() });
 
   try {
-    const { redirect } = await runIntegration(signup.id);
+    const { redirect } = await runIntegration(signup.id, { returnUrl: safeEmbedReturn(form.get("embed_return")) });
     return NextResponse.json({ ok: true, redirect });
   } catch (err) {
     if (err instanceof UserFacingError) return NextResponse.json({ ok: false, errors: { _form: err.message } }, { status: 409 });
