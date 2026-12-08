@@ -52,8 +52,9 @@ export function signupUrl(params: Record<string, string | undefined> = {}): stri
 
 /**
  * Reopen an earlier sign-up. The token opens the member's saved entries, so on nextfab.com it
- * goes in the fragment (#nf_resume=): browsers never send fragments to servers, and analytics
- * tags don't record them, before embed.js reads it and clears it.
+ * goes in the fragment (#nf_resume=): browsers never send fragments to the server, so it stays
+ * out of WordPress logs and page caches, and embed.js clears it from the address bar on load.
+ * (A tag that reads the full URL before then could still see it; a one-time code would close that.)
  */
 export function resumeUrl(token: string, page = signupEmbedLive() ? mainUrl("signup") : null): string {
   if (!page) return signupUrl({ resume: token });
