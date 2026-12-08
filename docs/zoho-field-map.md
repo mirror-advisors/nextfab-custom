@@ -78,6 +78,7 @@ Sign-up agreements, uploaded files, junior members, 24-hour access requests and 
 
 - **App → Zoho:** every save is sent after the response, with only the changed fields and never empty values. Failures show on the record's Zoho CRM card (Retry) and are retried by the catch-up. Groups are sent before their members, so the member's group link can be set.
 - **Zoho → App:** Zoho workflow rules call `POST /api/zoho/webhook` with the module and record ID. The app reads the record and writes its copy without sending it back. `GET /api/zoho/sync` (cron) pulls anything modified since the last run.
-- **Not synced yet:** membership status (derived in Zoho from Subscriptions), user lookups (owner, tour guide, referred by), photos, notes, deletions, and the "Group" plan (no Zoho value).
+- **Not synced yet:** membership status (derived in Zoho from Subscriptions), user lookups (owner, tour guide, referred by), photos, notes and deletions.
+- **Group plan:** sent to Zoho as "Collaborator". Coming back, "Collaborator" becomes the app's "Group" plan only for members linked to a group account.
 - **Loops:** the app's own writes don't fire the sync rules while `trigger` is empty. If Zoho automations are turned on for app writes, the sync rules must skip the integration user's edits.
 - **Access token:** shared by all server instances through the `zoho_token` table (see `src/lib/zoho.ts`).

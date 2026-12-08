@@ -35,13 +35,15 @@ const US_STATES: Record<string, string> = {
 };
 const COUNTRY: Record<string, string> = { us: "United States", usa: "United States", "united states": "United States", "united states of america": "United States" };
 
-/** App plan label → Zoho Membership Type. "Group" has no Zoho value yet (question for NextFab), so it isn't sent. */
+/** App plan label → Zoho Membership Type. Group members are "Collaborator" in Zoho (decided 2026-12-08). */
 const PLAN_TO_ZOHO: Record<string, string> = {
   "Month-to-Month": "Month-to-Month", "Annual Contract": "Annual", "Six-Month Bundle": "Six Month",
   "Discounted Month-to-Month": "Discounted Month-to-Month", "Discounted Annual Contract": "Discounted Annual",
-  "Maker Series": "Maker Series", "Subtenant": "Subtenant",
+  "Maker Series": "Maker Series", "Subtenant": "Subtenant", Group: "Collaborator",
 };
-const PLAN_FROM_ZOHO = Object.fromEntries(Object.entries(PLAN_TO_ZOHO).map(([a, z]) => [z, a]));
+// Not a plain reverse: "Collaborator" is also used for members who aren't in a group, so it only
+// becomes the app's "Group" plan for members linked to a group account (see fromZoho).
+const PLAN_FROM_ZOHO = Object.fromEntries(Object.entries(PLAN_TO_ZOHO).filter(([a]) => a !== "Group").map(([a, z]) => [z, a]));
 
 /** 24-hour access: app workflow stage ↔ Zoho status. Zoho's other values have no app stage. */
 const A24_TO_ZOHO: Record<string, string> = { Requested: "Application Received", "In Onboarding": "In Progress", Approved: "Active (Policy Holder)", Denied: "Denied" };
@@ -177,6 +179,7 @@ async function fromZoho(table: SyncTable, rec: zoho.ZohoRecord): Promise<Record<
     out[f.app] = v;
   }
   if (table === "members" && rec.First_Name == null && rec.Last_Name) out.first_name = String(rec.Last_Name); // app needs a first name
+  if (table === "members" && out.membership_type === "Collaborator" && (rec.Account_Name as { id?: string } | null)?.id) out.membership_type = "Group";
   if (table === "members" && "Account_Name" in rec) {
     const acc = rec.Account_Name as { id?: string } | null;
     out.group_id = acc?.id ? (await rowForZoho("groups", acc.id))?.id ?? undefined : null;
