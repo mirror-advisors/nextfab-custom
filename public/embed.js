@@ -33,7 +33,15 @@
     if (type) src.searchParams.set("type", type);
     PASS.forEach(function (k) { var v = page.searchParams.get(k); if (v) src.searchParams.set(k, v); });
     var resume = page.searchParams.get("nf_resume");
-    if (resume) src.searchParams.set("resume", resume);
+    if (resume) {
+      src.searchParams.set("resume", resume);
+      // The token opens the member's entries: keep it out of the address bar, later analytics hits and shared links.
+      if (window.history && history.replaceState) {
+        var clean = new URL(page.href);
+        clean.searchParams.delete("nf_resume");
+        history.replaceState(history.state, "", clean.href);
+      }
+    }
     var back = new URL(page.href);
     back.hash = "";
     back.searchParams.delete("nf_resume");

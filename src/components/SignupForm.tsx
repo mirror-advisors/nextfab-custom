@@ -172,7 +172,11 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
       if (data.ok) {
         if (embed) {
           // Stripe Checkout (and the welcome page) open in the whole tab, not inside the iframe.
-          if (!(await openInTopWindow(data.redirect))) setPayLink(new URL(data.redirect, window.location.href).href);
+          // Some browsers block leaving the frame without an error, so if we're still here
+          // after a moment, show a link the member clicks (a fresh click is always allowed).
+          const abs = new URL(data.redirect, window.location.href).href;
+          if (await openInTopWindow(abs)) setTimeout(() => setPayLink(abs), 3000);
+          else setPayLink(abs);
         } else if (data.redirect.startsWith("http")) window.location.href = data.redirect;
         else router.push(data.redirect);
         return;
@@ -283,14 +287,14 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
                 {groups.map((g) => <option key={g.id} value={g.id}>{g.name} ({g.code})</option>)}
               </select>
             </Field>
-            <p className="mt-4 bg-nf-mist p-4 text-sm leading-6">Group members aren&apos;t charged here — your organization&apos;s terms cover your membership. Adult members with any level of membership can add a junior member aged 10 to 17. <Link href={embed ? `${embed.mainSite}/join/junior` : "/join/junior"} target={embed ? "_top" : undefined} className="text-nf-blue underline">Learn more about junior memberships</Link>.</p>
+            <p className="mt-4 bg-nf-mist p-4 text-sm leading-6">Group members aren&apos;t charged here — your organization&apos;s terms cover your membership. Adult members with any level of membership can add a junior member aged 10 to 17. <Link href={embed ? `${embed.mainSite}/join/junior-membership/` : "/join/junior"} target={embed ? "_top" : undefined} className="text-nf-blue underline">Learn more about junior memberships</Link>.</p>
           </Section>
         )}
 
         {type === "maker-series" && (
           <Section n={1} title="Choose your course">
             {courses.length === 0 ? (
-              <p className="bg-nf-mist p-4 text-sm">No Maker Series courses are open for registration right now. <Link className="text-nf-blue underline" href={embed ? `${embed.mainSite}/#contact` : "/#contact"} target={embed ? "_top" : undefined}>Contact us</Link> to join the interest list.</p>
+              <p className="bg-nf-mist p-4 text-sm">No Maker Series courses are open for registration right now. <Link className="text-nf-blue underline" href={embed ? `${embed.mainSite}/contact-us/` : "/#contact"} target={embed ? "_top" : undefined}>Contact us</Link> to join the interest list.</p>
             ) : (
               <div id="course_id" className="grid gap-3">
                 {courses.map((c) => (
