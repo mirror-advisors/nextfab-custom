@@ -17,6 +17,7 @@ import LogRequestForm from "@/components/admin/LogRequestForm";
 import { createRequest, CANCEL_REASONS, PLAN_CHOICES, ADDON_CHOICES, REQUEST_LABEL, type RequestType } from "@/lib/requests";
 import CopyLink from "@/components/admin/CopyLink";
 import { Badge, Card, DL, PageHead, fmtDate, fmtDateTime, statusTone } from "@/components/admin/ui";
+import ZohoSyncCard from "@/components/admin/ZohoSyncCard";
 import { MemberBriefPanel, PhotoCheck } from "@/components/admin/ai/Panels";
 import { memberFacts, closedDiscountChecks } from "@/lib/ai-features";
 import { ago, signupState } from "@/lib/unpaid";
@@ -302,6 +303,8 @@ export default async function MemberDetail({ params, searchParams }: { params: P
             ["Owner", m.member_owner as string],
           ]} />
         </Card>
+
+        <ZohoSyncCard table="members" id={id} path={`/admin/members/${id}`} canEdit={can(me, "edit_members")} />
 
         <Card title="Stripe billing">
           {!customerId.startsWith("cus_") ? (

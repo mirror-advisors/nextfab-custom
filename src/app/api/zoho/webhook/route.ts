@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { getRecord, zohoConfigured, ZohoError } from "@/lib/zoho";
+import { pullRecord, syncEnabled } from "@/lib/zoho-sync";
 
 export const runtime = "nodejs";
 
@@ -11,8 +12,8 @@ export const runtime = "nodejs";
 // Zoho doesn't sign webhooks, so a shared key is the only check. The body carries only IDs:
 // the record is always read back from Zoho, never trusted from the request.
 //
-// For now this confirms the round trip and logs it. The synced copy (zoho_id columns,
-// upsert into the app tables, loop prevention) comes with the store migration.
+// With ZOHO_SYNC=1 the record is written into the app's copy (src/lib/zoho-sync.ts, raw writes,
+// so it isn't pushed back to Zoho). Without it, the call is only logged.
 const MODULES = new Set(["Contacts", "Leads", "Accounts"]);
 
 function authorized(req: Request): boolean {
@@ -47,14 +48,18 @@ export async function POST(req: Request) {
 
   try {
     const record = await getRecord(mod, id);
-    // TODO(sync): upsert into the app's copy, skipping changes the app itself just wrote.
-    console.info("[zoho-webhook]", mod, id, record ? `modified ${record.Modified_Time}` : "not found");
-    return NextResponse.json({ received: true, found: Boolean(record) });
+    if (!record) return NextResponse.json({ received: true, found: false });
+    if (!syncEnabled()) {
+      console.info("[zoho-webhook]", mod, id, `modified ${record.Modified_Time} (sync off)`);
+      return NextResponse.json({ received: true, found: true, synced: false });
+    }
+    const r = await pullRecord(mod, record);
+    console.info("[zoho-webhook]", mod, id, r?.action ?? "skipped");
+    return NextResponse.json({ received: true, found: true, synced: true, action: r?.action ?? null });
   } catch (e) {
-    // Zoho doesn't retry webhooks, so this change is lost until a catch-up job exists.
-    // TODO(sync): periodic catch-up of records modified since the last successful sync.
+    // Zoho doesn't retry webhooks; the catch-up (/api/zoho/sync) picks the record up by its Modified_Time.
     const err = e as ZohoError;
     console.error("[zoho-webhook]", mod, id, err.code ?? "", err.message);
-    return NextResponse.json({ error: "Zoho read failed" }, { status: 502 });
+    return NextResponse.json({ error: "Zoho sync failed" }, { status: 502 });
   }
 }

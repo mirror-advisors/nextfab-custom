@@ -32,7 +32,8 @@ Field API names are read from Zoho. To refresh them, run `node --env-file=.env.l
 | stripe_customer_id | `Stripe_ID` | App |
 | bio | `Member_Bio` | Both |
 | sign-up add-ons | `Hour_Access`, `Credit_Bundle`, `Shipping_Purchasing`, `Adobe_Software`, `Apply_for_discounted_membership`, `Coupons`, `Coupon_ID`, `Maker_Series_Course_Name` | App |
-| signups.signed_at, console link, signups.id | `Agreement_Signed_At`, `Agreement_Link`, `App_Sign_up_ID` (unique) | App (new fields; sandbox only so far) |
+| signups.signed_at, console link | `Agreement_Signed_At`, `Agreement_Link` | App (new fields; sandbox only so far) |
+| id | `App_Record_ID` (text; members match on Email, which is unique in Zoho, because Contacts allow only 3 unique fields) | App (new field; sandbox only so far) |
 
 ## Subscriptions → `Subscriptions`
 
@@ -49,12 +50,14 @@ One record per Stripe subscription item: `Name`, `Members_Name` (→ Contacts), 
 | address | `Street`, `City`, `State`, `Zip_Code`, `Country` | Both |
 | lead_visits | `Vis` subform | Both |
 | converted_at, converted_member_id | `Converted_Date_Time`, `Converted_Contact` (via Zoho's Convert Lead API) | App |
+| id | `App_Record_ID` (unique; duplicate check, then Email) | App (new field; sandbox only so far) |
 
 ## Groups → `Accounts`
 
 | App column | Zoho API name | Writes |
 |---|---|---|
-| name | `Account_Name` (required; no Email field, so upserts need another duplicate check) | Both |
+| id | `App_Record_ID` (unique; the duplicate check for upserts) | App (new field; sandbox only so far) |
+| name | `Account_Name` (required) | Both |
 | group_code | `Group_Id` (autonumber) | Zoho |
 | is_subtenant | `Account_Type` = "Subtenant" | Both |
 | contact_member_id | `Billing_Contact` (labelled "Group Leader", → Contacts) | Both |
@@ -65,14 +68,16 @@ Sign-up agreements, uploaded files, junior members, 24-hour access requests and 
 
 ## API behaviour to rely on
 
-- Upsert matches on the duplicate-check fields **and** on any unique field (`App_Sign_up_ID`), so a retried sign-up updates the same member.
+- Upsert matches on the duplicate-check fields **and** on any unique field, so a retried save updates the same record.
+- Picklists are written and read as their **labels** (e.g. "Active", "Active (Policy Holder)"), which is what existing records hold. Some fields store placeholder values like "Option 1" behind those labels; don't write those.
 - Writes send `trigger: []` unless `ZOHO_TRIGGERS` says otherwise, so Zoho automations don't run on the app's writes.
 - Zoho accepts picklist values that aren't on its list. The app must map its own values.
 - COQL escapes a quote by doubling it; a backslash is an ordinary character (`coqlValue`).
 
-## Sync (planned)
+## Sync (`src/lib/zoho-sync.ts`, on with `ZOHO_SYNC=1`)
 
-- **App → Zoho:** write on every change; on failure, mark the record and retry (same Retry pattern as sign-ups).
-- **Zoho → App:** Zoho workflow rules call `POST /api/zoho/webhook` with the module and record ID; the app reads the record back from Zoho. A periodic catch-up is still to be built, because Zoho doesn't retry webhooks.
+- **App → Zoho:** every save is sent after the response, with only the changed fields and never empty values. Failures show on the record's Zoho CRM card (Retry) and are retried by the catch-up. Groups are sent before their members, so the member's group link can be set.
+- **Zoho → App:** Zoho workflow rules call `POST /api/zoho/webhook` with the module and record ID. The app reads the record and writes its copy without sending it back. `GET /api/zoho/sync` (cron) pulls anything modified since the last run.
+- **Not synced yet:** membership status (derived in Zoho from Subscriptions), user lookups (owner, tour guide, referred by), photos, notes, deletions, and the "Group" plan (no Zoho value).
 - **Loops:** the app's own writes don't fire the sync rules while `trigger` is empty. If Zoho automations are turned on for app writes, the sync rules must skip the integration user's edits.
 - **Access token:** shared by all server instances through the `zoho_token` table (see `src/lib/zoho.ts`).

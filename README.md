@@ -168,6 +168,11 @@ Zoho CRM becomes the master for leads, members and groups; see `docs/zoho-field-
 1. Set the `ZOHO_*` variables from `.env.example`. Use a Zoho CRM **sandbox**: writes to a live org are refused unless `ZOHO_ALLOW_LIVE_WRITES=1`.
 2. Supabase: run `supabase/migrations/0010_zoho_token.sql`. All server instances share one access token through it, because Zoho allows only 10 token refreshes per 10 minutes. Without it, each instance refreshes its own and logs a warning.
 3. Zoho → app: point Zoho workflow webhooks at `/api/zoho/webhook` with the `X-NF-Webhook-Key` header set to `ZOHO_WEBHOOK_KEY`.
+4. **Two-way sync** (`src/lib/zoho-sync.ts`): run `supabase/migrations/0011_zoho_sync.sql`, then set `ZOHO_SYNC=1`.
+   - **App → Zoho:** every staff or sign-up save of a member, lead or group is sent to Zoho right after the response. Only changed fields are sent, and never empty values. Fields Zoho owns (MM3 ID, badge, access level, last visit, SSS rating) and membership status are never sent. A failed send shows on the record's **Zoho CRM** card with a Retry button.
+   - **Zoho → App:** the webhook writes the changed record into the app. Those writes aren't sent back to Zoho.
+   - **Catch-up:** `GET /api/zoho/sync` with `Authorization: Bearer $CRON_SECRET` retries failed sends and pulls anything changed in Zoho since the last run, because Zoho doesn't retry webhooks. Schedule it, for example every 15 minutes. The first run only sets the starting point; copying existing Zoho records in is a separate backfill.
+   - **Matching:** members match on Email (unique in Zoho). Leads and groups match on a unique `App_Record_ID` field, which has to exist in Zoho.
 
 ## Before production
 

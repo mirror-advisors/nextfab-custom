@@ -1,14 +1,15 @@
 import Link from "next/link";
-import { requireStaff } from "@/lib/auth";
+import { can, requireStaff } from "@/lib/auth";
 import { notFound, redirect } from "next/navigation";
 import { db, DuplicateError } from "@/lib/store";
 import { LEAD_SECTIONS } from "@/lib/schemas";
 import { convertLead, logLeadStatus } from "@/lib/crm";
 import RecordForm, { formValues } from "@/components/admin/RecordForm";
 import { Badge, Card, PageHead, fmtDateTime, statusTone } from "@/components/admin/ui";
+import ZohoSyncCard from "@/components/admin/ZohoSyncCard";
 
 export default async function LeadDetail({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ e?: string; dup?: string; conflict?: string; saved?: string }> }) {
-  await requireStaff("view_members");
+  const me = await requireStaff("view_members");
   const { id } = await params;
   const sp = await searchParams;
   const lead = await db.get("leads", id);
@@ -87,6 +88,7 @@ export default async function LeadDetail({ params, searchParams }: { params: Pro
       <div className="grid gap-6 xl:grid-cols-[1fr_320px]">
         <RecordForm sections={LEAD_SECTIONS} values={lead} action={save} submitLabel="Save Lead" error={sp.e} />
         <div className="space-y-6">
+          <ZohoSyncCard table="leads" id={id} path={`/admin/leads/${id}`} canEdit={can(me, "edit_members")} />
           <Card title="Visit history">
             <ul className="mb-4 space-y-2 text-sm">
               {visits.map((v) => <li key={v.id}>{fmtDateTime(v.visited_at)}{v.host_member ? ` · hosted by ${v.host_member}` : ""}</li>)}

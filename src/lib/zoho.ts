@@ -198,6 +198,18 @@ export async function upsertRecords(module: string, records: ZohoRecord[], dupli
   return out;
 }
 
+/** Create records without a duplicate check (only when there's no unique field to match on). */
+export async function insertRecords(module: string, records: ZohoRecord[]): Promise<WriteResult[]> {
+  await assertWritable();
+  const out: WriteResult[] = [];
+  for (let i = 0; i < records.length; i += 100) {
+    const batch = records.slice(i, i + 100);
+    const res = await zohoFetch<WriteResponse>(`/${module}`, { method: "POST", body: { data: batch, trigger: triggers() } });
+    out.push(...results(res, batch.length));
+  }
+  return out;
+}
+
 /** Update records by Zoho ID (each record must include `id`). */
 export async function updateRecords(module: string, records: (ZohoRecord & { id: string })[]): Promise<WriteResult[]> {
   await assertWritable();
