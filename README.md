@@ -143,6 +143,14 @@ How payment works:
 
 Test coupons: `WELCOME25` ($25 off the first payment), `MAKER10` (10% off every payment), `FRIENDS20` (20% off for 3 months) and `TEST100` (100% off the first payment, for testing without charges). Test card: 4242 4242 4242 4242, any future date and any CVC.
 
+## Connecting Zoho CRM (in progress)
+
+Zoho CRM becomes the master for leads, members and groups; see `docs/zoho-field-map.md`. The sign-up flow doesn't call Zoho yet.
+
+1. Set the `ZOHO_*` variables from `.env.example`. Use a Zoho CRM **sandbox**: writes to a live org are refused unless `ZOHO_ALLOW_LIVE_WRITES=1`.
+2. Supabase: run `supabase/migrations/0010_zoho_token.sql`. All server instances share one access token through it, because Zoho allows only 10 token refreshes per 10 minutes. Without it, each instance refreshes its own and logs a warning.
+3. Zoho → app: point Zoho workflow webhooks at `/api/zoho/webhook` with the `X-NF-Webhook-Key` header set to `ZOHO_WEBHOOK_KEY`.
+
 ## Before production
 
 - Replace the shared staff password with Supabase Auth staff accounts and roles.

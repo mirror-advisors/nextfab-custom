@@ -26,7 +26,8 @@ export type Table =
   | "ai_notes"
   | "ai_calls"
   | "portal_login_codes"
-  | "site_banner";
+  | "site_banner"
+  | "zoho_token";
 
 type ListOpts = { eq?: Record<string, unknown>; order?: string; ascending?: boolean; limit?: number };
 
@@ -76,13 +77,13 @@ const matches = (r: Row, eq?: Record<string, unknown>) =>
   !eq || Object.entries(eq).every(([k, v]) => (r[k] ?? null) === (v ?? null));
 
 // Unique keys enforced in both backends (Postgres has the same unique indexes).
-const UNIQUE: Partial<Record<Table, string[]>> = { members: ["email"], leads: ["email"], courses: ["slug"], coupons: ["code"], staff: ["email"], inbox_state: ["item_key"], ai_notes: ["cache_key"] };
+const UNIQUE: Partial<Record<Table, string[]>> = { members: ["email"], leads: ["email"], courses: ["slug"], coupons: ["code"], staff: ["email"], inbox_state: ["item_key"], ai_notes: ["cache_key"], zoho_token: ["name"] };
 
 // ---------- automatic audit of staff writes ----------
 // Any insert/update/delete made while a staff member is signed in (admin pages and
 // their server actions) is written to audit_log with the changed fields. Public
 // flows (sign-up form, portal) have no staff session and are not logged here.
-const NOT_AUDITED: Table[] = ["audit_log", "inbox_state", "staff", "ai_notes", "ai_calls", "portal_login_codes"];
+const NOT_AUDITED: Table[] = ["audit_log", "inbox_state", "staff", "ai_notes", "ai_calls", "portal_login_codes", "zoho_token"];
 async function autoAudit(op: "create" | "update" | "delete", table: Table, row: Row | null, before: Row | null, patch?: Record<string, unknown>) {
   if (NOT_AUDITED.includes(table)) return;
   try {
