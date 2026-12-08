@@ -9,6 +9,7 @@ import { signupUrl } from "@/lib/main-site";
 import { applyRequest, createRequest } from "@/lib/requests";
 import ConfirmSubmit from "@/components/admin/ConfirmSubmit";
 import CopyLink from "@/components/admin/CopyLink";
+import ZohoSyncCard from "@/components/admin/ZohoSyncCard";
 import { Badge, Card, PageHead, Table, fmtDate, statusTone } from "@/components/admin/ui";
 
 async function subStatus(customerId: unknown) {
@@ -85,6 +86,7 @@ export default async function GroupDetail({ params, searchParams }: { params: Pr
           ) : <p>{contact ? `${contact.first_name} ${contact.last_name ?? ""}` : "Not set"}</p>}
           <p className="mt-2 text-xs text-gray-500">The person who sees the roster in the member portal. Who this should be is still to confirm with Ross.</p>
         </Card>
+        <ZohoSyncCard table="groups" id={id} path={back} canEdit={can(me, "edit_members")} />
         <Card title="Invite a member">
           <p className="text-sm text-gray-600">Sign-up link with this group already chosen.</p>
           <CopyLink url={invite} email={String(contact?.email ?? "")} subject={`Join ${g.name} at NextFab`} />

@@ -27,7 +27,9 @@ export type Table =
   | "ai_calls"
   | "portal_login_codes"
   | "site_banner"
-  | "zoho_token";
+  | "zoho_token"
+  | "zoho_links"
+  | "zoho_state";
 
 type ListOpts = { eq?: Record<string, unknown>; order?: string; ascending?: boolean; limit?: number };
 
@@ -77,13 +79,13 @@ const matches = (r: Row, eq?: Record<string, unknown>) =>
   !eq || Object.entries(eq).every(([k, v]) => (r[k] ?? null) === (v ?? null));
 
 // Unique keys enforced in both backends (Postgres has the same unique indexes).
-const UNIQUE: Partial<Record<Table, string[]>> = { members: ["email"], leads: ["email"], courses: ["slug"], coupons: ["code"], staff: ["email"], inbox_state: ["item_key"], ai_notes: ["cache_key"], zoho_token: ["name"] };
+const UNIQUE: Partial<Record<Table, string[]>> = { members: ["email"], leads: ["email"], courses: ["slug"], coupons: ["code"], staff: ["email"], inbox_state: ["item_key"], ai_notes: ["cache_key"], zoho_token: ["name"], zoho_state: ["name"] };
 
 // ---------- automatic audit of staff writes ----------
 // Any insert/update/delete made while a staff member is signed in (admin pages and
 // their server actions) is written to audit_log with the changed fields. Public
 // flows (sign-up form, portal) have no staff session and are not logged here.
-const NOT_AUDITED: Table[] = ["audit_log", "inbox_state", "staff", "ai_notes", "ai_calls", "portal_login_codes", "zoho_token"];
+const NOT_AUDITED: Table[] = ["audit_log", "inbox_state", "staff", "ai_notes", "ai_calls", "portal_login_codes", "zoho_token", "zoho_links", "zoho_state"];
 async function autoAudit(op: "create" | "update" | "delete", table: Table, row: Row | null, before: Row | null, patch?: Record<string, unknown>) {
   if (NOT_AUDITED.includes(table)) return;
   try {
@@ -115,6 +117,19 @@ async function autoAudit(op: "create" | "update" | "delete", table: Table, row: 
 }
 
 // ---------- public API ----------
+// Staff and sign-up saves of members, leads and groups are sent on to Zoho CRM (when ZOHO_SYNC=1).
+// raw* writes skip this on purpose: the Zoho → app sync uses them, so nothing echoes back.
+const ZOHO_SYNCED: Table[] = ["members", "leads", "groups"];
+async function syncToZoho(table: Table, id: string, patch: Record<string, unknown> | null) {
+  if (!ZOHO_SYNCED.includes(table) || process.env.ZOHO_SYNC !== "1") return;
+  try {
+    const { queueZohoPush } = await import("./zoho-sync");
+    await queueZohoPush(table as "members" | "leads" | "groups", id, patch);
+  } catch (e) {
+    console.error("[zoho-sync] couldn't queue", table, id, (e as Error).message);
+  }
+}
+
 export const db = {
   async list(table: Table, opts: ListOpts = {}): Promise<Row[]> {
     const order = opts.order ?? "created_at";
@@ -164,6 +179,7 @@ export const db = {
   async insert(table: Table, data: Record<string, unknown>): Promise<Row> {
     const row = await this.rawInsert(table, data);
     await autoAudit("create", table, row, null);
+    await syncToZoho(table, row.id, null);
     return row;
   },
 
@@ -193,6 +209,7 @@ export const db = {
     const before = NOT_AUDITED.includes(table) ? null : await this.get(table, id);
     const row = await this.rawUpdate(table, id, patch);
     if (!NOT_AUDITED.includes(table)) await autoAudit("update", table, row, before, patch);
+    await syncToZoho(table, id, patch);
     return row;
   },
 

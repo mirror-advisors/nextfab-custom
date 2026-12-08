@@ -1,0 +1,375 @@
+// Two-way sync between the app's members / leads / groups and Zoho CRM (Contacts / Leads /
+// Accounts). Off unless ZOHO_SYNC=1 (and the ZOHO_* credentials are set), so merging this
+// changes nothing until it's switched on.
+//
+// App → Zoho: the store calls queueZohoPush after every staff or sign-up save. The push runs
+//   after the response (next/server `after`), sends only the fields that changed, never sends
+//   empty values, and never sends fields Zoho owns (MM3, NFAS, SSS score, membership status).
+// Zoho → app: the webhook (/api/zoho/webhook) and the catch-up (/api/zoho/sync) read the record
+//   from Zoho and write the app's copy with rawInsert/rawUpdate, which don't call the push, so
+//   nothing echoes back.
+// Bookkeeping lives in zoho_links / zoho_state (migration 0011), never on the app's own rows, so
+// app saves keep working even if that migration hasn't run.
+import "server-only";
+import { db, normEmail, type Row, type Table } from "./store";
+import * as zoho from "./zoho";
+
+export type SyncTable = "members" | "leads" | "groups";
+export const SYNCED: SyncTable[] = ["members", "leads", "groups"];
+const MODULE: Record<SyncTable, string> = { members: "Contacts", leads: "Leads", groups: "Accounts" };
+const TABLE_OF: Record<string, SyncTable> = { Contacts: "members", Leads: "leads", Accounts: "groups" };
+
+export const syncEnabled = () => process.env.ZOHO_SYNC === "1" && zoho.zohoConfigured();
+export const isSynced = (t: string): t is SyncTable => (SYNCED as string[]).includes(t);
+
+// ---------- value mapping ----------
+// Zoho stores picklist *labels* (what production data holds, e.g. "Active (Policy Holder)").
+const US_STATES: Record<string, string> = {
+  AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware",
+  DC: "District of Columbia", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana", IA: "Iowa",
+  KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota",
+  MS: "Mississippi", MO: "Missouri", MT: "Montana", NE: "Nebraska", NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey",
+  NM: "New Mexico", NY: "New York", NC: "North Carolina", ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon",
+  PA: "Pennsylvania", RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah",
+  VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming",
+};
+const COUNTRY: Record<string, string> = { us: "United States", usa: "United States", "united states": "United States", "united states of america": "United States" };
+
+/** App plan label → Zoho Membership Type. Group members are "Collaborator" in Zoho (decided 2026-12-08). */
+const PLAN_TO_ZOHO: Record<string, string> = {
+  "Month-to-Month": "Month-to-Month", "Annual Contract": "Annual", "Six-Month Bundle": "Six Month",
+  "Discounted Month-to-Month": "Discounted Month-to-Month", "Discounted Annual Contract": "Discounted Annual",
+  "Maker Series": "Maker Series", "Subtenant": "Subtenant", Group: "Collaborator",
+};
+// Not a plain reverse: "Collaborator" is also used for members who aren't in a group, so it only
+// becomes the app's "Group" plan for members linked to a group account (see fromZoho).
+const PLAN_FROM_ZOHO = Object.fromEntries(Object.entries(PLAN_TO_ZOHO).filter(([a]) => a !== "Group").map(([a, z]) => [z, a]));
+
+/** 24-hour access: app workflow stage ↔ Zoho status. Zoho's other values have no app stage. */
+const A24_TO_ZOHO: Record<string, string> = { Requested: "Application Received", "In Onboarding": "In Progress", Approved: "Active (Policy Holder)", Denied: "Denied" };
+const A24_FROM_ZOHO: Record<string, string> = {
+  "Application Received": "Requested", "Under Review": "In Onboarding", "In Progress": "In Onboarding",
+  "Active (Policy Holder)": "Approved", "Active (Partnership)": "Approved", "Active (Collaborator)": "Approved", Approved: "Approved",
+  Denied: "Denied", Cancelled: "Not Requested",
+};
+
+const LEAD_TYPE_TO_ZOHO: Record<string, string> = { "Group Membership": "Group", "Month-to-Month Membership": "Member" };
+const LEAD_TYPE_FROM_ZOHO = Object.fromEntries(Object.entries(LEAD_TYPE_TO_ZOHO).map(([a, z]) => [z, a]));
+
+// Lead sources Zoho already has; anything else stays app-only rather than adding junk values.
+const LEAD_SOURCES_ZOHO = new Set(["Space Inquiry Form", "Feedback Form", "Visited a Member", "Artisan Accelerator Application",
+  "Eventbrite", "Instagram", "Facebook", "Twitter", "Other Social Media", "Paid Search (Google Ads)", "Newsletter", "Chatbot",
+  "Google AdWords", "Phone Call", "Referral", "Gravity Form"]);
+const SOURCE_TO_ZOHO: Record<string, string> = { Newsletters: "Newsletter", "Member Referral": "Referral" };
+const CONTACT_SOURCES_ZOHO = new Set(["Chat", "Facebook", "Google", "Meta", "Eventbrite", "Newsletters", "Chatbot", "Gravity Form", "Staff", "Member", "Google AdWords", "Twitter"]);
+
+const str = (v: unknown) => (v === null || v === undefined ? "" : String(v).trim());
+const date = (v: unknown) => (str(v) ? str(v).slice(0, 10) : "");
+const state = (v: unknown) => US_STATES[str(v).toUpperCase()] ?? str(v);
+const country = (v: unknown) => COUNTRY[str(v).toLowerCase()] ?? str(v);
+
+type FieldMap = { app: string; zoho: string; push?: (v: unknown, row: Row) => unknown; pull?: (v: unknown) => unknown; pushOnly?: true; pullOnly?: true };
+
+const MEMBER_FIELDS: FieldMap[] = [
+  { app: "first_name", zoho: "First_Name" },
+  { app: "last_name", zoho: "Last_Name" },
+  { app: "preferred_name", zoho: "Preferred_Name" },
+  { app: "email", zoho: "Email", pull: (v) => normEmail(v) || null },
+  { app: "phone", zoho: "Phone" },
+  { app: "dob", zoho: "Date_of_Birth", push: date },
+  { app: "membership_type", zoho: "MembersType", push: (v) => PLAN_TO_ZOHO[str(v)] ?? "", pull: (v) => PLAN_FROM_ZOHO[str(v)] ?? (str(v) || null) },
+  { app: "membership_start_date", zoho: "Membership_Start_Date", push: date },
+  { app: "orientation_date", zoho: "New_Member_Orientation_Completion_Date", push: date },
+  { app: "ec_first_name", zoho: "Emergency_Contact_First_Name" },
+  { app: "ec_last_name", zoho: "Emergency_Contact_Last_Name" },
+  { app: "ec_phone", zoho: "Emergency_Contact_Phone_Number" },
+  { app: "address_line1", zoho: "Address_1_Street_Address", push: (v, r) => [str(v), str(r.address_line2)].filter(Boolean).join(", ") },
+  { app: "city", zoho: "Address_1_City" },
+  { app: "state", zoho: "Address_1_State_Province", push: state },
+  { app: "postal_code", zoho: "Address_1_Zip_Postal_Code" },
+  { app: "country", zoho: "Address_1_Country_Region", push: country },
+  { app: "business_name", zoho: "Business_Name" },
+  { app: "business_website", zoho: "Business_Website" },
+  { app: "business_social", zoho: "Business_Social_Handles" },
+  { app: "coi_end_date", zoho: "COI_End_Date", push: date },
+  { app: "hazmat_training_date", zoho: "Hazardous_Materials_Training_Completion_Date", push: date },
+  { app: "compressed_gas_training_date", zoho: "Compressed_Gas_Training_Completion_Date", push: date },
+  { app: "paint_booth_training_date", zoho: "Paint_Booth_Safety_Training_Completion_Date", push: date },
+  { app: "access24_status", zoho: "Hour_Access_Status", push: (v) => A24_TO_ZOHO[str(v)] ?? "", pull: (v) => A24_FROM_ZOHO[str(v)] ?? undefined },
+  { app: "access24_response_date", zoho: "Hour_Access_Form_Submission_Date", push: date },
+  { app: "access24_onboarding_date", zoho: "Hour_Access_Onboarding_Completion_Date", push: date },
+  { app: "lead_source", zoho: "Lead_Source", push: (v) => (CONTACT_SOURCES_ZOHO.has(str(v)) ? str(v) : "") },
+  { app: "lead_date", zoho: "Lead_Date", push: date },
+  { app: "tour_date", zoho: "Tour_Date", push: date },
+  { app: "stripe_customer_id", zoho: "Stripe_ID" },
+  { app: "bio", zoho: "Member_Bio" },
+  // Owned by Zoho and the systems feeding it (MM3, NFAS): read, never written.
+  { app: "mmid", zoho: "MM3_ID", pullOnly: true },
+  { app: "badge_number", zoho: "Badge_Number", pullOnly: true },
+  { app: "access_level", zoho: "Access_Level", pullOnly: true, pull: (v) => (Array.isArray(v) ? v.join(", ") : str(v)) || null },
+  { app: "last_visit", zoho: "Last_time_in_the_studio", pullOnly: true },
+  { app: "eoc_rating", zoho: "SSS_Rating", pullOnly: true, pull: (v) => (v === null || v === undefined ? null : String(v)) },
+];
+
+const LEAD_FIELDS: FieldMap[] = [
+  { app: "first_name", zoho: "First_Name" },
+  { app: "last_name", zoho: "Last_Name" },
+  { app: "preferred_name", zoho: "Preferred_Name" },
+  { app: "email", zoho: "Email", pull: (v) => normEmail(v) || null },
+  { app: "phone", zoho: "Phone" },
+  { app: "dob", zoho: "Date_of_Birth", push: date },
+  { app: "lead_status", zoho: "Lead_Status" },
+  { app: "lead_source", zoho: "Lead_Source", push: (v) => { const s = SOURCE_TO_ZOHO[str(v)] ?? str(v); return LEAD_SOURCES_ZOHO.has(s) ? s : ""; } },
+  { app: "lead_type", zoho: "Lead_Type", push: (v) => LEAD_TYPE_TO_ZOHO[str(v)] ?? str(v), pull: (v) => LEAD_TYPE_FROM_ZOHO[str(v)] ?? (str(v) || null) },
+  { app: "lead_date", zoho: "Google_Ads", push: date },
+  { app: "tour_date", zoho: "Tour_Date", push: date },
+  { app: "ec_first_name", zoho: "Emergency_Contact_First_Name" },
+  { app: "ec_last_name", zoho: "Emergency_Contact_Last_Name" },
+  { app: "ec_phone", zoho: "Emergency_Contact_Phone_Number" },
+  { app: "business_name", zoho: "Business_Name" },
+  { app: "business_website", zoho: "Business_Website" },
+  { app: "business_social", zoho: "Business_Social_Handles" },
+  { app: "address_line1", zoho: "Street", push: (v, r) => [str(v), str(r.address_line2)].filter(Boolean).join(", ") },
+  { app: "city", zoho: "City" },
+  { app: "state", zoho: "State" },
+  { app: "postal_code", zoho: "Zip_Code" },
+  { app: "country", zoho: "Country" },
+];
+
+const GROUP_FIELDS: FieldMap[] = [
+  { app: "name", zoho: "Account_Name" },
+  { app: "is_subtenant", zoho: "Account_Type", push: (v) => (v ? "Subtenant" : "Group"), pull: (v) => str(v) === "Subtenant" },
+];
+
+const FIELDS: Record<SyncTable, FieldMap[]> = { members: MEMBER_FIELDS, leads: LEAD_FIELDS, groups: GROUP_FIELDS };
+const REQUIRED_APP: Record<SyncTable, string[]> = { members: ["first_name"], leads: ["first_name"], groups: ["name"] };
+
+/** Zoho fields for one app row. `only`: just these app columns (an update); otherwise every field (first push). */
+async function toZoho(table: SyncTable, row: Row, only: string[] | null): Promise<zoho.ZohoRecord> {
+  const out: zoho.ZohoRecord = { App_Record_ID: row.id };
+  for (const f of FIELDS[table]) {
+    if (f.pullOnly || (only && !only.includes(f.app) && !(f.app === "address_line1" && only.includes("address_line2")))) continue;
+    const v = f.push ? f.push(row[f.app], row) : str(row[f.app]);
+    if (v !== "" && v !== null && v !== undefined) out[f.zoho] = v; // never send empties: an upsert would wipe Zoho's value
+  }
+  if (table !== "groups" && (!only || only.includes("last_name") || only.includes("first_name")) && !out.Last_Name) {
+    out.Last_Name = str(row.last_name) || str(row.first_name) || "(no name)"; // required in Zoho
+  }
+  // Lookups only when the other side is already linked (groups are pushed before their members).
+  if (table === "members" && row.group_id && (!only || only.includes("group_id"))) {
+    const g = await linkFor("groups", String(row.group_id));
+    if (g?.zoho_id) out.Account_Name = { id: g.zoho_id };
+  }
+  if (table === "groups" && row.contact_member_id && (!only || only.includes("contact_member_id"))) {
+    const m = await linkFor("members", String(row.contact_member_id));
+    if (m?.zoho_id) out.Billing_Contact = { id: m.zoho_id };
+  }
+  return out;
+}
+
+/** App columns from a Zoho record. Only fields present in the record are returned. */
+async function fromZoho(table: SyncTable, rec: zoho.ZohoRecord): Promise<Record<string, unknown>> {
+  const out: Record<string, unknown> = {};
+  for (const f of FIELDS[table]) {
+    if (f.pushOnly || !(f.zoho in rec)) continue;
+    const raw = rec[f.zoho];
+    const v = f.pull ? f.pull(raw) : raw === null || raw === "" ? null : String(raw);
+    if (v === undefined) continue; // no app equivalent: keep the app's value
+    if (v === null && REQUIRED_APP[table].includes(f.app)) continue;
+    out[f.app] = v;
+  }
+  if (table === "members" && rec.First_Name == null && rec.Last_Name) out.first_name = String(rec.Last_Name); // app needs a first name
+  if (table === "members" && out.membership_type === "Collaborator" && (rec.Account_Name as { id?: string } | null)?.id) out.membership_type = "Group";
+  if (table === "members" && "Account_Name" in rec) {
+    const acc = rec.Account_Name as { id?: string } | null;
+    out.group_id = acc?.id ? (await rowForZoho("groups", acc.id))?.id ?? undefined : null;
+    if (out.group_id === undefined) delete out.group_id;
+  }
+  if (table === "groups" && "Billing_Contact" in rec) {
+    const c = rec.Billing_Contact as { id?: string } | null;
+    const m = c?.id ? await rowForZoho("members", c.id) : null;
+    if (m || !c) out.contact_member_id = m?.id ?? null;
+  }
+  return out;
+}
+
+/** Fields the catch-up reads with COQL (max 50 per query). */
+const SELECT: Record<SyncTable, string[]> = {
+  members: [...new Set([...MEMBER_FIELDS.filter((f) => !f.pushOnly).map((f) => f.zoho), "Account_Name", "App_Record_ID", "Modified_Time"])],
+  leads: [...new Set([...LEAD_FIELDS.map((f) => f.zoho), "App_Record_ID", "Modified_Time"])],
+  groups: ["Account_Name", "Account_Type", "Billing_Contact", "App_Record_ID", "Modified_Time"],
+};
+
+// ---------- bookkeeping (zoho_links / zoho_state) ----------
+type Link = { id: string; zoho_id?: string | null; status?: string; error?: string | null };
+let warned = false;
+function warnOnce(e: unknown) {
+  if (!warned) console.warn("[zoho-sync] bookkeeping table unavailable (run migration 0011):", (e as Error).message);
+  warned = true;
+}
+async function linkFor(table: SyncTable, rowId: string): Promise<Link | null> {
+  try { return (await db.findOne("zoho_links", { tbl: table, row_id: rowId })) as Link | null; } catch (e) { warnOnce(e); return null; }
+}
+async function rowForZoho(table: SyncTable, zohoId: string): Promise<Row | null> {
+  try {
+    const l = await db.findOne("zoho_links", { tbl: table, zoho_id: zohoId });
+    return l ? await db.get(table as Table, String(l.row_id)) : null;
+  } catch (e) { warnOnce(e); return null; }
+}
+async function saveLink(table: SyncTable, rowId: string, patch: { zoho_id?: string | null; status: string; error?: string | null }) {
+  try {
+    const l = await linkFor(table, rowId);
+    const data = { ...patch, error: patch.error ?? null, synced_at: patch.status === "ok" ? new Date().toISOString() : undefined };
+    if (data.synced_at === undefined) delete data.synced_at;
+    if (l) await db.rawUpdate("zoho_links", l.id, data);
+    else await db.rawInsert("zoho_links", { tbl: table, row_id: rowId, ...data });
+  } catch (e) { warnOnce(e); }
+}
+async function getState(name: string): Promise<string | null> {
+  try { return ((await db.findOne("zoho_state", { name }))?.value as string) ?? null; } catch (e) { warnOnce(e); return null; }
+}
+async function setState(name: string, value: string) {
+  try {
+    const r = await db.findOne("zoho_state", { name });
+    if (r) await db.rawUpdate("zoho_state", r.id, { value });
+    else await db.rawInsert("zoho_state", { name, value });
+  } catch (e) { warnOnce(e); }
+}
+
+// ---------- push: app → Zoho ----------
+/**
+ * Called by the store after an insert/update of a synced table. `patch` is what changed
+ * (null = new row). Never throws: a failed push is recorded and retried by the catch-up.
+ */
+export async function queueZohoPush(table: SyncTable, rowId: string, patch: Record<string, unknown> | null) {
+  if (!syncEnabled()) return;
+  const run = () => pushRow(table, rowId, patch ? Object.keys(patch) : null).catch((e) => console.error("[zoho-sync] push", table, rowId, e));
+  try {
+    const { after } = await import("next/server");
+    after(run); // after the response, so staff and members never wait on Zoho
+  } catch {
+    void run(); // outside a request (scripts): run now, unawaited
+  }
+}
+
+/** Push one row. `only`: the changed app columns (ignored on the first push of a row). */
+export async function pushRow(table: SyncTable, rowId: string, only: string[] | null = null): Promise<{ ok: boolean; zohoId?: string; error?: string }> {
+  const row = await db.get(table as Table, rowId);
+  if (!row) return { ok: false, error: "Row not found" };
+  const mod = MODULE[table];
+  try {
+    if (table === "members" && row.group_id) {
+      const g = await linkFor("groups", String(row.group_id));
+      if (!g?.zoho_id) await pushRow("groups", String(row.group_id));
+    }
+    const link = await linkFor(table, rowId);
+    const first = !link?.zoho_id;
+    const rec = await toZoho(table, row, first ? null : only);
+    if (!first && Object.keys(rec).length <= 1) return { ok: true, zohoId: String(link!.zoho_id) }; // nothing Zoho cares about changed
+    await saveLink(table, rowId, { zoho_id: link?.zoho_id ?? null, status: "pending" });
+
+    let res: zoho.WriteResult;
+    if (!first) [res] = await zoho.updateRecords(mod, [{ ...rec, id: String(link!.zoho_id) }]);
+    else if (table === "members") [res] = rec.Email ? await zoho.upsertRecords(mod, [rec], ["Email"]) : await zoho.insertRecords(mod, [rec]);
+    else if (table === "leads") [res] = await zoho.upsertRecords(mod, [rec], rec.Email ? ["App_Record_ID", "Email"] : ["App_Record_ID"]);
+    else [res] = await zoho.upsertRecords(mod, [rec], ["App_Record_ID"]);
+
+    if (res.ok) {
+      await saveLink(table, rowId, { zoho_id: res.id, status: "ok" });
+      return { ok: true, zohoId: res.id };
+    }
+    const error = `${res.code}: ${res.message}${res.details ? ` ${JSON.stringify(res.details)}` : ""}`.slice(0, 500);
+    await saveLink(table, rowId, { zoho_id: link?.zoho_id ?? null, status: "error", error });
+    return { ok: false, error };
+  } catch (e) {
+    const error = String((e as Error).message ?? e).slice(0, 500);
+    await saveLink(table, rowId, { status: "error", error });
+    return { ok: false, error };
+  }
+}
+
+// ---------- pull: Zoho → app ----------
+/** Write one Zoho record into the app's copy (insert or update). Writes raw, so it isn't pushed back. */
+export async function pullRecord(module: string, recOrId: zoho.ZohoRecord | string): Promise<{ table: SyncTable; rowId: string; action: "insert" | "update" | "none" } | null> {
+  const table = TABLE_OF[module];
+  if (!table) return null;
+  const rec = typeof recOrId === "string" ? await zoho.getRecord(module, recOrId) : recOrId;
+  if (!rec?.id) return null;
+  const zohoId = String(rec.id);
+
+  let row = await rowForZoho(table, zohoId);
+  const appId = String(rec.App_Record_ID ?? "");
+  if (!row && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(appId)) row = await db.get(table as Table, appId);
+  const email = table !== "groups" ? normEmail(rec.Email) : "";
+  if (!row && email) row = await db.findOne(table as Table, { email });
+
+  const data = await fromZoho(table, rec);
+  let action: "insert" | "update" | "none" = "none";
+  if (row) {
+    const changed = Object.fromEntries(Object.entries(data).filter(([k, v]) => (row![k] ?? null) !== (v ?? null)));
+    if (Object.keys(changed).length) { row = await db.rawUpdate(table as Table, row.id, changed); action = "update"; }
+  } else {
+    if (table === "groups") data.group_code = `Z${zohoId.slice(-6)}`; // invite code for groups created in Zoho
+    if (table !== "groups" && !data.first_name) data.first_name = "(no name)";
+    if (table === "members") data.membership_status ??= "Inactive"; // status stays app-managed; Zoho's is derived from Subscriptions
+    row = await db.rawInsert(table as Table, data);
+    action = "insert";
+  }
+  await saveLink(table, row.id, { zoho_id: zohoId, status: "ok" });
+  return { table, rowId: row.id, action };
+}
+
+// ---------- catch-up ----------
+/**
+ * Retry failed/pending pushes, then pull every Zoho record modified since the last run.
+ * The first run only records "now" as the starting point: copying the whole CRM in is a
+ * separate backfill (pass `fullPull`), which needs a decision and, for production, a token.
+ */
+export async function catchUp(opts: { fullPull?: boolean; limit?: number } = {}) {
+  if (!syncEnabled()) return { enabled: false };
+  const limit = opts.limit ?? 200;
+  const report: Record<string, unknown> = { enabled: true };
+
+  let retried = 0, retryFailed = 0;
+  for (const status of ["error", "pending"]) {
+    let rows: Row[] = [];
+    try { rows = await db.list("zoho_links", { eq: { status }, limit: 50 }); } catch (e) { warnOnce(e); }
+    for (const l of rows) {
+      if (status === "pending" && Date.now() - Date.parse(String(l.updated_at ?? l.created_at)) < 120_000) continue; // still in flight
+      const r = await pushRow(l.tbl as SyncTable, String(l.row_id));
+      if (r.ok) retried++; else retryFailed++;
+    }
+  }
+  report.pushRetried = retried;
+  report.pushStillFailing = retryFailed;
+
+  for (const table of SYNCED) {
+    const mod = MODULE[table];
+    const key = `pull:${mod}`;
+    const since = opts.fullPull ? "1970-01-01T00:00:00+00:00" : await getState(key);
+    if (!since) { await setState(key, new Date().toISOString().replace(/\.\d+Z$/, "+00:00")); report[mod] = "cursor started"; continue; }
+    const { data } = await zoho.coql(`select ${SELECT[table].join(", ")} from ${mod} where Modified_Time > ${zoho.coqlValue(since)} order by Modified_Time asc limit ${limit}`);
+    const counts = { insert: 0, update: 0, none: 0, failed: 0 };
+    let cursor = since;
+    for (const rec of data) {
+      try {
+        const r = await pullRecord(mod, rec);
+        if (r) counts[r.action]++;
+      } catch (e) {
+        counts.failed++; // e.g. an email already used by another app record; logged, and the run goes on
+        console.error("[zoho-sync] pull", mod, rec.id, (e as Error).message);
+      }
+      if (rec.Modified_Time) cursor = String(rec.Modified_Time);
+    }
+    if (cursor !== since) await setState(key, cursor);
+    report[mod] = { ...counts, more: data.length === limit };
+  }
+  return report;
+}
+
+/** Sync status of one app row, for the staff console. */
+export async function syncStatus(table: SyncTable, rowId: string) {
+  if (!syncEnabled()) return null;
+  const l = await linkFor(table, rowId);
+  return { status: (l?.status as string) ?? "not synced", zohoId: (l?.zoho_id as string) ?? null, error: (l?.error as string) ?? null, syncedAt: ((l as Row | null)?.synced_at as string) ?? null };
+}
