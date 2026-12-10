@@ -5,7 +5,7 @@ import Stripe from "stripe";
 import { mainUrl } from "./main-site";
 import { stripe, stripeMode, catalogPrices, productId, catalogNames, runIntegration } from "./integration";
 import { db, type Row } from "./store";
-import { isMembershipItem, splitEnabled, memberSubscriptions, periodEnd, addOnParams, LIVE } from "./member-subs";
+import { pickMembership, splitEnabled, memberSubscriptions, periodEnd, addOnParams, LIVE } from "./member-subs";
 
 export { stripeMode };
 const cents = (n: number) => Math.round(n * 100);
@@ -68,9 +68,7 @@ export async function customerBilling(customerId: string): Promise<Billing | nul
   // Add-ons are separate subscriptions (member-subs.ts): show every live one, with the
   // membership subscription as "the" subscription (status, end date, Stripe link).
   const live = subs.data.filter((s) => [...LIVE, "incomplete"].includes(s.status)).sort((a, b) => a.created - b.created);
-  let sub: Stripe.Subscription | null = null;
-  for (const s of live) if (!sub) for (const i of s.items.data) if (await isMembershipItem(i)) { sub = s; break; }
-  sub ??= live[0] ?? subs.data[0] ?? null;
+  const sub = (await pickMembership(live)) ?? live[0] ?? subs.data[0] ?? null;
   const shown = live.length ? live : sub ? [sub] : [];
   let card: Billing["card"] = null;
   const pm = (sub?.default_payment_method as Stripe.PaymentMethod | null)

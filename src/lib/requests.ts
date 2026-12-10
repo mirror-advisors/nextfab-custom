@@ -5,7 +5,7 @@
 import Stripe from "stripe";
 import { db, type Row } from "./store";
 import { stripe, catalogPrices, catalogNames } from "./integration";
-import { memberSubscriptions, periodEnd, productName, splitEnabled, addOnParams, type MemberSubs } from "./member-subs";
+import { memberSubscriptions, periodEnd, productName, splitEnabled, addOnParams, isAppAddon, type MemberSubs } from "./member-subs";
 import { PLANS, DISCOUNT_PLANS, ADDONS, type AddonId, type PlanId, type DiscountPlanId } from "./pricing";
 
 export type RequestType = "cancel" | "plan_change" | "group_remove" | "other";
@@ -52,7 +52,7 @@ const isAddonKey = (k: string) => k.startsWith("addon_");
 
 /** Add-on subscriptions the app manages: split off a sign-up, or holding only catalog add-ons. */
 function appAddon(s: Stripe.Subscription) {
-  return Boolean(s.metadata.nf_split_from || s.metadata.nf_addon) || s.items.data.every((i) => isAddonKey(keyOf(i)));
+  return isAppAddon(s) || s.items.data.every((i) => isAddonKey(keyOf(i)));
 }
 
 async function subsFor(member: Row): Promise<MemberSubs> {
@@ -298,7 +298,12 @@ export async function onSubscriptionEnded(customerId: string) {
   const m = await db.findOne("members", { stripe_customer_id: customerId });
   if (!m || !stripe) return;
   // An add-on or a duplicate ending must not cancel a member who still has a membership.
-  const { membership } = await memberSubscriptions(customerId);
+  const { membership, addons } = await memberSubscriptions(customerId);
   if (membership) return;
+  // Add-ons used to sit on the membership subscription and end with it. Now they're separate, so
+  // when the membership ends any other way (unpaid, cancelled in Stripe) they stop renewing too.
+  for (const s of addons.filter((x) => isAppAddon(x) && !x.cancel_at_period_end)) {
+    await stripe.subscriptions.update(s.id, { cancel_at_period_end: true, metadata: { nf_ended_with_membership: "1" } }, { idempotencyKey: `endaddon:${s.id}` });
+  }
   if (m.cancel_effective_date || m.membership_status === "Active") await db.update("members", m.id, { membership_status: "Cancelled" });
 }

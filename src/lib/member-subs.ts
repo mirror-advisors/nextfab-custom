@@ -29,15 +29,40 @@ export async function productName(product: string | Stripe.Product | Stripe.Dele
   return p.name;
 }
 
+/** Zoho's rule: any "Membership" product counts (that includes studio space, e.g. "Membership: Space (8'x8')"). */
 export async function isMembershipItem(item: Stripe.SubscriptionItem): Promise<boolean> {
-  if (MEMBERSHIP_KEY.test(item.price.lookup_key ?? "")) return true;
-  if (item.price.lookup_key?.startsWith("nf_")) return false;
-  return /membership/i.test(await productName(item.price.product));
+  return (await membershipRank(item)) > 0;
+}
+
+/**
+ * How surely an item is the member's plan: 3 = our catalog plan, 2 = one of NextFab's plan
+ * products, 1 = some other "Membership" product (studio space), 0 = not a membership.
+ * Picking "the" membership subscription by rank keeps cancel / plan change off a studio rental.
+ */
+export async function membershipRank(item: Stripe.SubscriptionItem): Promise<number> {
+  if (MEMBERSHIP_KEY.test(item.price.lookup_key ?? "")) return 3;
+  if (item.price.lookup_key?.startsWith("nf_")) return 0;
+  const name = await productName(item.price.product);
+  if (/^membership:.*(month-to-month|annual|six[- ]month|group)/i.test(name)) return 2;
+  return /membership/i.test(name) ? 1 : 0;
+}
+
+/** The membership subscription among these: highest-ranked item, oldest first on a tie. */
+export async function pickMembership(subs: Stripe.Subscription[]): Promise<Stripe.Subscription | null> {
+  let best: Stripe.Subscription | null = null;
+  let bestRank = 0;
+  for (const s of [...subs].sort((a, b) => a.created - b.created)) {
+    for (const i of s.items.data) {
+      const r = await membershipRank(i);
+      if (r > bestRank) { best = s; bestRank = r; }
+    }
+  }
+  return best;
 }
 
 export type MemberSubs = {
   all: Stripe.Subscription[];
-  /** The live subscription that holds the membership item (the oldest, if there are several). */
+  /** The live subscription that holds the member's plan (see pickMembership). */
   membership: Stripe.Subscription | null;
   /** Live subscriptions without a membership item. */
   addons: Stripe.Subscription[];
@@ -49,11 +74,7 @@ export async function memberSubscriptions(customerId: string | null | undefined,
   if (!stripe || !customerId?.startsWith("cus_")) return empty;
   const res = await stripe.subscriptions.list({ customer: customerId, status: "all", limit: 50 });
   const all = res.data.filter((s) => statuses.includes(s.status)).sort((a, b) => a.created - b.created);
-  let membership: Stripe.Subscription | null = null;
-  for (const s of all) {
-    for (const i of s.items.data) if (await isMembershipItem(i)) { membership = s; break; }
-    if (membership) break;
-  }
+  const membership = await pickMembership(all);
   return { all, membership, addons: all.filter((s) => s !== membership) };
 }
 
@@ -78,6 +99,9 @@ function carriedDiscounts(sub: Stripe.Subscription, productId: string, firstBill
   return out;
 }
 
+/** Add-on subscriptions the app made (split off a sign-up, or added by staff / a plan change). */
+export const isAppAddon = (s: Stripe.Subscription) => Boolean(s.metadata.nf_split_from || s.metadata.nf_addon);
+
 /** Add-on subscription params, billed from `anchor` (the end of the period already paid). */
 export function addOnParams(from: Stripe.Subscription, item: { price: string; quantity?: number }, anchor: number, extraMeta: Record<string, string>): Stripe.SubscriptionCreateParams {
   return {
@@ -101,8 +125,12 @@ export function addOnParams(from: Stripe.Subscription, item: { price: string; qu
  */
 export async function splitAddOns(subscriptionId: string): Promise<number> {
   if (!stripe || !splitEnabled()) return 0;
-  const sub = await stripe.subscriptions.retrieve(subscriptionId, { expand: ["discounts"] });
+  const sub = await stripe.subscriptions.retrieve(subscriptionId, { expand: ["discounts", "latest_invoice"] });
   if (!sub.metadata.signup_id || !["active", "trialing"].includes(sub.status) || sub.items.data.length < 2) return 0;
+  // A bank debit leaves the first invoice processing for days, and it can still fail: split only
+  // once it's paid (checkout.session.async_payment_succeeded → markPaid runs this again then).
+  const inv = sub.latest_invoice;
+  if (!inv || typeof inv === "string" || inv.status !== "paid") return 0;
   const flags = await Promise.all(sub.items.data.map(isMembershipItem));
   if (!flags.some(Boolean)) return 0; // nothing to keep as "the membership": leave it alone
   const moving = sub.items.data.filter((_, i) => !flags[i]);

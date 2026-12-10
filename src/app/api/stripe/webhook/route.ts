@@ -13,8 +13,9 @@ export const runtime = "nodejs";
 // Locally: stripe listen --forward-to localhost:3005/api/stripe/webhook
 // The thank-you page also confirms with Stripe, so the checkout events are a backstop. The
 // subscription events split add-ons onto their own subscriptions (STRIPE_SPLIT_ADDONS) and
-// write Zoho's Subscription records (ZOHO_SUBSCRIPTIONS). If either fails we answer 500 and
-// Stripe resends the event (with backoff, for up to 3 days); both steps are safe to repeat.
+// write Zoho's Subscription records (ZOHO_SUBSCRIPTIONS). If the split fails, or Zoho is missing
+// the Contact or Product, we answer 500 and Stripe resends the event (with backoff, for up to
+// 3 days); both steps are safe to repeat. Other Zoho errors are logged, not retried.
 const SUB_EVENTS = new Set([
   "customer.subscription.created", "customer.subscription.updated", "customer.subscription.paused",
   "customer.subscription.resumed", "customer.subscription.deleted",
@@ -46,8 +47,10 @@ export async function POST(req: Request) {
       await splitAddOns(sub.id).catch((e) => failures.push(`split: ${(e as Error).message}`));
     }
     await syncSubscriptionToZoho(sub.id).catch((e) => {
-      failures.push(`zoho: ${(e as Error).message}`);
-      if (!(e instanceof RetryLater)) console.error("[webhook] Zoho subscription write failed", sub.id, e);
+      // Only "not there yet" is worth Stripe resending; anything else needs a person, and a
+      // webhook that keeps failing gets disabled by Stripe (taking the checkout backstop with it).
+      if (e instanceof RetryLater) failures.push(`zoho: ${(e as Error).message}`);
+      else console.error("[webhook] Zoho subscription write failed (not retried)", sub.id, e);
     });
     // An approved cancellation runs to the end of the paid period; when Stripe ends it, the member becomes Cancelled.
     if (event.type === "customer.subscription.deleted") {
