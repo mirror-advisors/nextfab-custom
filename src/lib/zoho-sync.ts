@@ -13,6 +13,7 @@
 import "server-only";
 import { db, normEmail, type Row, type Table } from "./store";
 import * as zoho from "./zoho";
+import { ensureMm3Member, mm3Enabled } from "./mm3";
 
 export type SyncTable = "members" | "leads" | "groups";
 export const SYNCED: SyncTable[] = ["members", "leads", "groups"];
@@ -276,6 +277,10 @@ export async function pushRow(table: SyncTable, rowId: string, only: string[] | 
 
     if (res.ok) {
       await saveLink(table, rowId, { zoho_id: res.id, status: "ok" });
+      // A new active member needs an MM3 member and number; that needs their Contact, so it runs here.
+      if (table === "members" && row.membership_status === "Active" && !row.mmid && mm3Enabled()) {
+        await ensureMm3Member(row, res.id).catch((e) => console.error("[zoho-sync] MM3", rowId, e));
+      }
       return { ok: true, zohoId: res.id };
     }
     const error = `${res.code}: ${res.message}${res.details ? ` ${JSON.stringify(res.details)}` : ""}`.slice(0, 500);

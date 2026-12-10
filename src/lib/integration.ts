@@ -339,7 +339,23 @@ export async function markPaid(signupId: string) {
   if (!s || s.status === "paid" || s.status === "complete") return s;
   const paid = await db.update("signups", s.id, { status: "paid", paid_at: new Date().toISOString() });
   await applySignupToMember(paid);
+  await splitAfterCheckout(paid);
   return db.get("signups", signupId);
+}
+
+// Add-ons get their own subscriptions (member-subs.ts). The subscription webhook does this too
+// and retries on failure, so a failure here is only logged.
+async function splitAfterCheckout(s: Row) {
+  const { splitAddOns, splitEnabled } = await import("./member-subs");
+  const sessionId = String(s.stripe_session_id ?? "");
+  if (!splitEnabled() || !stripe || !sessionId.startsWith("cs_")) return;
+  try {
+    const session = await stripe.checkout.sessions.retrieve(sessionId);
+    const subId = typeof session.subscription === "string" ? session.subscription : session.subscription?.id;
+    if (subId) await splitAddOns(subId);
+  } catch (e) {
+    console.error("[integration] add-on split failed; the webhook will retry", s.id, e);
+  }
 }
 
 /** Group membership needs staff approval: anyone can pick a group on the public form. */

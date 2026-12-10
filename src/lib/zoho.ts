@@ -169,6 +169,9 @@ function triggers(): string[] {
   return (process.env.ZOHO_TRIGGERS ?? "").split(",").map((s) => s.trim()).filter(Boolean);
 }
 
+/** Per-call override of ZOHO_TRIGGERS, e.g. ["workflow"] for Subscriptions (see zoho-subscriptions.ts). */
+export type WriteOpts = { trigger?: string[] };
+
 function results(res: WriteResponse | null, n: number): WriteResult[] {
   const rows = res?.data ?? [];
   return Array.from({ length: n }, (_, i) => {
@@ -183,7 +186,7 @@ function results(res: WriteResponse | null, n: number): WriteResult[] {
  * Accounts have no Email). The only safe way to avoid duplicates: Zoho matches at write
  * time, with no search-index delay. Zoho also matches on any field marked unique.
  */
-export async function upsertRecords(module: string, records: ZohoRecord[], duplicateCheck: string[]): Promise<WriteResult[]> {
+export async function upsertRecords(module: string, records: ZohoRecord[], duplicateCheck: string[], opts: WriteOpts = {}): Promise<WriteResult[]> {
   if (!duplicateCheck.length) throw new ZohoError("upsertRecords needs at least one duplicate-check field");
   await assertWritable();
   const out: WriteResult[] = [];
@@ -191,7 +194,7 @@ export async function upsertRecords(module: string, records: ZohoRecord[], dupli
     const batch = records.slice(i, i + 100);
     const res = await zohoFetch<WriteResponse>(`/${module}/upsert`, {
       method: "POST",
-      body: { data: batch, duplicate_check_fields: duplicateCheck, trigger: triggers() },
+      body: { data: batch, duplicate_check_fields: duplicateCheck, trigger: opts.trigger ?? triggers() },
     });
     out.push(...results(res, batch.length));
   }
@@ -199,24 +202,24 @@ export async function upsertRecords(module: string, records: ZohoRecord[], dupli
 }
 
 /** Create records without a duplicate check (only when there's no unique field to match on). */
-export async function insertRecords(module: string, records: ZohoRecord[]): Promise<WriteResult[]> {
+export async function insertRecords(module: string, records: ZohoRecord[], opts: WriteOpts = {}): Promise<WriteResult[]> {
   await assertWritable();
   const out: WriteResult[] = [];
   for (let i = 0; i < records.length; i += 100) {
     const batch = records.slice(i, i + 100);
-    const res = await zohoFetch<WriteResponse>(`/${module}`, { method: "POST", body: { data: batch, trigger: triggers() } });
+    const res = await zohoFetch<WriteResponse>(`/${module}`, { method: "POST", body: { data: batch, trigger: opts.trigger ?? triggers() } });
     out.push(...results(res, batch.length));
   }
   return out;
 }
 
 /** Update records by Zoho ID (each record must include `id`). */
-export async function updateRecords(module: string, records: (ZohoRecord & { id: string })[]): Promise<WriteResult[]> {
+export async function updateRecords(module: string, records: (ZohoRecord & { id: string })[], opts: WriteOpts = {}): Promise<WriteResult[]> {
   await assertWritable();
   const out: WriteResult[] = [];
   for (let i = 0; i < records.length; i += 100) {
     const batch = records.slice(i, i + 100);
-    const res = await zohoFetch<WriteResponse>(`/${module}`, { method: "PUT", body: { data: batch, trigger: triggers() } });
+    const res = await zohoFetch<WriteResponse>(`/${module}`, { method: "PUT", body: { data: batch, trigger: opts.trigger ?? triggers() } });
     out.push(...results(res, batch.length));
   }
   return out;

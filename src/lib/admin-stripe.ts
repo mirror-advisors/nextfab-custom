@@ -5,6 +5,7 @@ import Stripe from "stripe";
 import { mainUrl } from "./main-site";
 import { stripe, stripeMode, catalogPrices, productId, catalogNames, runIntegration } from "./integration";
 import { db, type Row } from "./store";
+import { isMembershipItem, splitEnabled, memberSubscriptions, periodEnd, addOnParams, LIVE } from "./member-subs";
 
 export { stripeMode };
 const cents = (n: number) => Math.round(n * 100);
@@ -53,7 +54,7 @@ export async function customerBilling(customerId: string): Promise<Billing | nul
   if (!stripe || !customerId.startsWith("cus_")) return null;
   const names = catalogNames();
   const [subs, invoices, charges, customer] = await Promise.all([
-    stripe.subscriptions.list({ customer: customerId, status: "all", limit: 5, expand: ["data.discounts", "data.default_payment_method"] }),
+    stripe.subscriptions.list({ customer: customerId, status: "all", limit: 50, expand: ["data.discounts", "data.default_payment_method"] }),
     stripe.invoices.list({ customer: customerId, limit: 12, expand: ["data.payments"] }),
     stripe.charges.list({ customer: customerId, limit: 30 }),
     stripe.customers.retrieve(customerId, { expand: ["invoice_settings.default_payment_method"] }),
@@ -64,7 +65,13 @@ export async function customerBilling(customerId: string): Promise<Billing | nul
     if (pi) refundedByPi.set(pi, (refundedByPi.get(pi) ?? 0) + dollars(c.amount_refunded));
   }
 
-  const sub = subs.data.find((s) => ["active", "trialing", "past_due", "unpaid", "incomplete"].includes(s.status)) ?? subs.data[0] ?? null;
+  // Add-ons are separate subscriptions (member-subs.ts): show every live one, with the
+  // membership subscription as "the" subscription (status, end date, Stripe link).
+  const live = subs.data.filter((s) => [...LIVE, "incomplete"].includes(s.status)).sort((a, b) => a.created - b.created);
+  let sub: Stripe.Subscription | null = null;
+  for (const s of live) if (!sub) for (const i of s.items.data) if (await isMembershipItem(i)) { sub = s; break; }
+  sub ??= live[0] ?? subs.data[0] ?? null;
+  const shown = live.length ? live : sub ? [sub] : [];
   let card: Billing["card"] = null;
   const pm = (sub?.default_payment_method as Stripe.PaymentMethod | null)
     ?? (!("deleted" in customer) ? (customer.invoice_settings?.default_payment_method as Stripe.PaymentMethod | null) : null);
@@ -75,10 +82,18 @@ export async function customerBilling(customerId: string): Promise<Billing | nul
     if (c) card = { brand: c.brand, last4: c.last4, exp: `${String(c.exp_month).padStart(2, "0")}/${String(c.exp_year).slice(-2)}` };
   }
 
+  // Next charge: the earliest upcoming invoice across live subscriptions; add-ons renewing the
+  // same day are added in (they're billed together with the membership after a sign-up).
   let next: Billing["next"] = null;
-  if (sub && ["active", "trialing", "past_due"].includes(sub.status) && !sub.cancel_at_period_end) {
-    const preview = await stripe.invoices.createPreview({ customer: customerId, subscription: sub.id }).catch(() => null);
-    if (preview) next = { date: iso(preview.next_payment_attempt ?? preview.period_end), amount: dollars(preview.amount_due) };
+  const upcoming = await Promise.all(shown
+    .filter((s) => ["active", "trialing", "past_due"].includes(s.status) && !s.cancel_at_period_end)
+    .map((s) => stripe!.invoices.createPreview({ customer: customerId, subscription: s.id }).catch(() => null)));
+  const dates = upcoming
+    .filter((p): p is NonNullable<typeof p> => Boolean(p))
+    .map((p) => ({ at: iso(p.next_payment_attempt ?? p.period_end), amount: dollars(p.amount_due) }));
+  if (dates.length) {
+    const first = dates.reduce((a, b) => (b.at < a.at ? b : a));
+    next = { date: first.at, amount: dates.filter((d) => d.at.slice(0, 10) === first.at.slice(0, 10)).reduce((a, d) => a + d.amount, 0) };
   }
 
   const rows: InvoiceRow[] = invoices.data.map((inv) => {
@@ -97,12 +112,12 @@ export async function customerBilling(customerId: string): Promise<Billing | nul
       id: sub.id,
       status: sub.status,
       cancelAt: sub.cancel_at ? iso(sub.cancel_at) : null,
-      items: sub.items.data.map((it) => ({
+      items: shown.flatMap((x) => x.items.data).map((it) => ({
         label: (it.price.lookup_key && names[it.price.lookup_key.slice(3)]) || it.price.nickname || "Item",
         amount: dollars(it.price.unit_amount) * (it.quantity ?? 1),
         interval: intervalLabel(it.price),
       })),
-      discounts: (sub.discounts ?? []).filter((d): d is Stripe.Discount => typeof d !== "string").map((d) => {
+      discounts: shown.flatMap((x) => x.discounts ?? []).filter((d): d is Stripe.Discount => typeof d !== "string").map((d) => {
         const src = (d as unknown as { source?: { coupon?: string | Stripe.Coupon } }).source?.coupon ?? (d as unknown as { coupon?: string | Stripe.Coupon }).coupon;
         const name = typeof src === "string" ? src : src?.name ?? src?.id ?? "Discount";
         const promo = d.promotion_code;
@@ -327,20 +342,30 @@ export async function memberByCustomer(customerId: string | null | undefined): P
 export const stripeDashboardUrl = (path: string) =>
   `https://dashboard.stripe.com/${stripeMode === "live" ? "" : "test/"}${path}`;
 
-/** Adds 24-hour access to the member's subscription (monthly, or 6-monthly on the Six-Month Bundle). */
+/**
+ * Adds 24-hour access (monthly, or 6-monthly on the Six-Month Bundle). With STRIPE_SPLIT_ADDONS=1
+ * it's its own subscription, billed with the membership from its next renewal (the rest of this
+ * period is charged now); otherwise it's added to the membership subscription, prorated.
+ */
 export async function addAccess24Billing(customerId: string | null | undefined, idem: string) {
   const s = need();
   if (!customerId?.startsWith("cus_")) throw new Error("No Stripe customer for this member.");
-  const subs = await s.subscriptions.list({ customer: customerId, status: "all", limit: 5 });
-  const sub = subs.data.find((x) => ["active", "trialing", "past_due"].includes(x.status));
-  if (!sub) throw new Error("No active subscription to add 24-hour access to.");
-  const keys = sub.items.data.map((i) => i.price.lookup_key?.slice(3) ?? "");
-  if (keys.some((k) => k.startsWith("addon_access24"))) return { added: false, summary: "24-hour access was already on the subscription" };
+  const { membership: sub, all } = await memberSubscriptions(customerId, ["active", "trialing", "past_due"]);
+  if (!sub) throw new Error("No active membership subscription to add 24-hour access to.");
+  const keys = all.flatMap((x) => x.items.data.map((i) => i.price.lookup_key?.slice(3) ?? ""));
+  if (keys.some((k) => k.startsWith("addon_access24"))) return { added: false, summary: "24-hour access is already billed" };
   const key = keys.includes("plan_six_month") ? "addon_access24_6mo" : "addon_access24";
   const price = (await catalogPrices()).get(key);
   if (!price) throw new Error(`Price ${key} isn't in the Stripe catalog. Run scripts/stripe-seed.mjs.`);
+  const per = `$${(price.unit_amount ?? 0) / 100} per ${key.endsWith("6mo") ? "6 months" : "month"}`;
+  if (splitEnabled()) {
+    const params = addOnParams(sub, { price: price.id }, periodEnd(sub), { nf_addon: key });
+    params.proration_behavior = "create_prorations";
+    await s.subscriptions.create(params, { idempotencyKey: `access24:${sub.id}:${idem}` });
+    return { added: true, summary: `Added 24-hour access (${per}) as its own subscription; the rest of this period is charged now` };
+  }
   await s.subscriptions.update(sub.id, { items: [{ price: price.id }], proration_behavior: "create_prorations" }, { idempotencyKey: `access24:${sub.id}:${idem}` });
-  return { added: true, summary: `Added 24-hour access ($${(price.unit_amount ?? 0) / 100} per ${key.endsWith("6mo") ? "6 months" : "month"}) to the subscription, prorated` };
+  return { added: true, summary: `Added 24-hour access (${per}) to the subscription, prorated` };
 }
 
 /** Only Stripe-hosted payment links are ever shown to staff as "send this to the member". */
