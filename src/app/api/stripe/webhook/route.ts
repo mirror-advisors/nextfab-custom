@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { stripe, markPaid } from "@/lib/integration";
 import { db } from "@/lib/store";
 import { onSubscriptionEnded } from "@/lib/requests";
-import { splitAddOns } from "@/lib/member-subs";
+import { splitAddOns, startMonthlyAddOns } from "@/lib/member-subs";
 import { syncSubscriptionToZoho, RetryLater } from "@/lib/zoho-subscriptions";
 
 export const runtime = "nodejs";
@@ -45,6 +45,7 @@ export async function POST(req: Request) {
     const sub = event.data.object as { id: string; customer: string | { id: string } };
     if (event.type === "customer.subscription.created" || event.type === "customer.subscription.updated") {
       await splitAddOns(sub.id).catch((e) => failures.push(`split: ${(e as Error).message}`));
+      await startMonthlyAddOns(sub.id).catch((e) => failures.push(`monthly add-ons: ${(e as Error).message}`));
     }
     await syncSubscriptionToZoho(sub.id).catch((e) => {
       // Only "not there yet" is worth Stripe resending; anything else needs a person, and a

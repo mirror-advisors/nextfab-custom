@@ -21,8 +21,8 @@ export type DiscountPlanId = "month_to_month" | "annual";
 
 export const PLANS: Record<PlanId, { label: string; price: number; per: string; note?: string }> = {
   month_to_month: { label: "Month-to-Month", price: 149, per: "month" },
-  annual: { label: "Annual Contract", price: 134, per: "month", note: "12-month commitment, 10% off the monthly rate" },
-  six_month: { label: "Six-Month Bundle", price: 1345, per: "6 months", note: "Includes one month free and $1,200 in credits" },
+  annual: { label: "Annual Contract", price: 134, per: "month" },
+  six_month: { label: "Six-Month Bundle", price: 1345, per: "6 months", note: "Receive one month free + $1,200 credits" },
   discounted: { label: "Apply for Discounted Membership", price: 0, per: "month" },
 };
 
@@ -31,16 +31,8 @@ export const DISCOUNT_PLANS: Record<DiscountPlanId, { label: string; price: numb
   annual: { label: "Discounted Annual Contract", price: 116 },
 };
 
-export const DISCOUNT_TYPES = [
-  "Artisan",
-  "Current Student",
-  "Recent Graduate",
-  "Educator",
-  "Military Personnel",
-  "Veteran",
-  "Senior",
-  "First Responder",
-] as const;
+// The choices on the nextfab.com form, in its order.
+export const DISCOUNT_TYPES = ["Student", "Educator", "Military", "Senior", "First Responder", "Artisan"] as const;
 
 export type AddonId = "credits" | "adobe" | "shipping" | "access24";
 
@@ -48,25 +40,25 @@ export const ADDONS: Record<AddonId, { label: string; price: number; details: st
   credits: {
     label: "Credit Bundle",
     price: 100,
-    details: "200 credits each month for classes, private training, machine reservations, workshops and proficiency checks.",
+    details: "Receive 200 credits monthly for classes, private training, machine reservations, workshops, and proficiency checks.",
     billedNow: true,
   },
   adobe: {
     label: "Adobe Software",
     price: 29,
-    details: "Remote access to 20+ Adobe Creative Cloud apps, including Photoshop, Illustrator, Premiere Pro and InDesign.",
+    details: "Access 20+ Adobe Creative Cloud apps remotely, including Photoshop, Illustrator, Premiere Pro, and InDesign.",
     billedNow: true,
   },
   shipping: {
     label: "Shipping & Purchasing",
     price: 29,
-    details: "Business shipping and purchasing address, freight and forklift services, and preferred vendor discounts.",
+    details: "Get a business shipping & purchasing address, freight/forklift services, and preferred vendor discounts.",
     billedNow: true,
   },
   access24: {
     label: "24-Hour Access",
     price: 49,
-    details: "Requires a Certificate of Insurance and safety onboarding. We'll notify you when you're eligible — not billed until approved.",
+    details: "Apply for 24/7 access to NextFab spaces and tools. Requirements: 3+ months membership, tool proficiency, extra safety training, and a Certificate of General Liability Insurance. Not billed until approved.",
     billedNow: false,
   },
 };
@@ -115,7 +107,9 @@ export type QuoteInput = {
 };
 
 // `key` is the Stripe catalog key (lookup_key "nf_<key>"), see stripe-catalog.json.
-export type QuoteLine = { label: string; amount: number; key: string };
+// `monthly`: billed every month on a subscription of its own, started right after Checkout. Only
+// add-ons on the Six-Month Bundle: Stripe Checkout can't mix 6-month and monthly prices.
+export type QuoteLine = { label: string; amount: number; key: string; monthly?: true };
 
 export type Quote = {
   lines: QuoteLine[];
@@ -158,8 +152,8 @@ export function computeQuote(input: QuoteInput): Quote {
         if (id === "credits" && plan === "six_month") continue; // credits already included
         const a = ADDONS[id];
         if (!a.billedNow) continue;
-        // The six-month bundle bills every 6 months, so its add-ons are billed 6 months at a time too.
-        if (plan === "six_month") lines.push({ label: `${a.label} add-on (6 months)`, amount: a.price * 6, key: `addon_${id}_6mo` });
+        // As on nextfab.com: add-ons are monthly even on the Six-Month Bundle.
+        if (plan === "six_month") lines.push({ label: `${a.label} add-on (monthly)`, amount: a.price, key: `addon_${id}`, monthly: true });
         else lines.push({ label: `${a.label} add-on`, amount: a.price, key: `addon_${id}` });
       }
     }
@@ -169,12 +163,28 @@ export function computeQuote(input: QuoteInput): Quote {
   let discount = 0;
   const c = input.coupon;
   if (c && subtotal > 0 && subtotal >= (c.minimum_amount ?? 0)) {
-    // Same rule Stripe uses: a coupon limited to some products only discounts those lines.
-    const base = round(lines.filter((l) => !c.applies_to?.length || c.applies_to.includes(l.key)).reduce((s, l) => s + l.amount, 0));
+    // Same rule Stripe uses: a coupon limited to some products only discounts those lines. It
+    // applies at Checkout, so not to monthly add-ons billed on their own subscriptions.
+    const base = round(lines.filter((l) => !l.monthly && (!c.applies_to?.length || c.applies_to.includes(l.key))).reduce((s, l) => s + l.amount, 0));
     if (c.percent_off) discount = round((base * c.percent_off) / 100);
     else if (c.amount_off) discount = Math.min(base, round(c.amount_off));
   }
   return { lines, subtotal, discount, total: round(subtotal - discount), interval };
+}
+
+/** Monthly add-on total on a six-month plan (billed apart from the plan). */
+export const monthlyExtra = (q: Quote) => round(q.lines.filter((l) => l.monthly).reduce((s, l) => s + l.amount, 0));
+
+/**
+ * A saved sign-up's total with its billing, e.g. "$149 / month", or on the Six-Month Bundle with
+ * monthly add-ons "$1,345 / 6 months + $58 / month" (they're billed apart, so one sum would mislead).
+ */
+export function totalText(s: Record<string, unknown>) {
+  const lines = (s.quote_lines as QuoteLine[] | undefined) ?? [];
+  const extra = round(lines.filter((l) => l.monthly).reduce((a, l) => a + l.amount, 0));
+  const total = Number(s.total ?? 0);
+  const per = s.interval && s.interval !== "one-time" ? ` / ${String(s.interval)}` : "";
+  return extra > 0 ? `${money(round(total - extra))}${per} + ${money(extra)} / month` : `${money(total)}${per}`;
 }
 
 export const money = (n: number) =>

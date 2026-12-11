@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { db, fileUrl } from "@/lib/store";
-import { money, PLANS, type PlanId } from "@/lib/pricing";
+import { money, PLANS, totalText, type PlanId } from "@/lib/pricing";
 import { markPaid, runIntegration } from "@/lib/integration";
 import { can, requireStaff } from "@/lib/auth";
 import { audit } from "@/lib/audit";
@@ -138,7 +138,7 @@ export default async function SignupDetail({ params, searchParams }: { params: P
             <dl className="mt-3 space-y-1 border-t pt-3 text-sm">
               <div className="flex justify-between"><dt>Sub Total</dt><dd>{money(Number(s.subtotal ?? 0))}</dd></div>
               {Number(s.coupon_discount) > 0 && <div className="flex justify-between text-emerald-700"><dt>Coupon {String(s.coupon_code)}</dt><dd>−{money(Number(s.coupon_discount))}</dd></div>}
-              <div className="flex justify-between text-base font-semibold"><dt>Total</dt><dd>{money(Number(s.total ?? 0))}{s.interval && s.interval !== "one-time" ? ` / ${s.interval}` : ""}</dd></div>
+              <div className="flex justify-between text-base font-semibold"><dt>Total</dt><dd>{totalText(s)}</dd></div>
             </dl>
           </Card>
           <Card title="Member ID photo">
