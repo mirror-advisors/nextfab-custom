@@ -2,12 +2,25 @@ import { NextResponse } from "next/server";
 import { stripe, markPaid } from "@/lib/integration";
 import { db } from "@/lib/store";
 import { onSubscriptionEnded } from "@/lib/requests";
+import { splitAddOns } from "@/lib/member-subs";
+import { syncSubscriptionToZoho, RetryLater } from "@/lib/zoho-subscriptions";
 
 export const runtime = "nodejs";
 
-// Configure in Stripe: endpoint /api/stripe/webhook, events checkout.session.completed,
-// checkout.session.async_payment_succeeded and customer.subscription.deleted. Locally: stripe listen --forward-to localhost:3005/api/stripe/webhook
-// The thank-you page also confirms with Stripe, so the webhook is a backstop, not a requirement.
+// Configure in Stripe: endpoint /api/stripe/webhook, events
+//   checkout.session.completed, checkout.session.async_payment_succeeded,
+//   customer.subscription.created, .updated, .paused, .resumed, .deleted
+// Locally: stripe listen --forward-to localhost:3005/api/stripe/webhook
+// The thank-you page also confirms with Stripe, so the checkout events are a backstop. The
+// subscription events split add-ons onto their own subscriptions (STRIPE_SPLIT_ADDONS) and
+// write Zoho's Subscription records (ZOHO_SUBSCRIPTIONS). If the split fails, or Zoho is missing
+// the Contact or Product, we answer 500 and Stripe resends the event (with backoff, for up to
+// 3 days); both steps are safe to repeat. Other Zoho errors are logged, not retried.
+const SUB_EVENTS = new Set([
+  "customer.subscription.created", "customer.subscription.updated", "customer.subscription.paused",
+  "customer.subscription.resumed", "customer.subscription.deleted",
+]);
+
 export async function POST(req: Request) {
   if (!stripe || !process.env.STRIPE_WEBHOOK_SECRET) return NextResponse.json({ error: "Stripe not configured" }, { status: 400 });
   const body = await req.text();
@@ -26,11 +39,27 @@ export async function POST(req: Request) {
     if (signup && signup.stripe_session_id === session.id && session.payment_status !== "unpaid") await markPaid(id!);
     else if (signup) console.warn("[webhook] completed session doesn't match the sign-up's current session", session.id, id);
   }
-  // An approved cancellation runs to the end of the paid period; when Stripe ends it, the member becomes Cancelled.
-  if (event.type === "customer.subscription.deleted") {
-    const sub = event.data.object;
-    const cus = typeof sub.customer === "string" ? sub.customer : sub.customer.id;
-    await onSubscriptionEnded(cus);
+
+  const failures: string[] = [];
+  if (SUB_EVENTS.has(event.type)) {
+    const sub = event.data.object as { id: string; customer: string | { id: string } };
+    if (event.type === "customer.subscription.created" || event.type === "customer.subscription.updated") {
+      await splitAddOns(sub.id).catch((e) => failures.push(`split: ${(e as Error).message}`));
+    }
+    await syncSubscriptionToZoho(sub.id).catch((e) => {
+      // Only "not there yet" is worth Stripe resending; anything else needs a person, and a
+      // webhook that keeps failing gets disabled by Stripe (taking the checkout backstop with it).
+      if (e instanceof RetryLater) failures.push(`zoho: ${(e as Error).message}`);
+      else console.error("[webhook] Zoho subscription write failed (not retried)", sub.id, e);
+    });
+    // An approved cancellation runs to the end of the paid period; when Stripe ends it, the member becomes Cancelled.
+    if (event.type === "customer.subscription.deleted") {
+      await onSubscriptionEnded(typeof sub.customer === "string" ? sub.customer : sub.customer.id);
+    }
+  }
+  if (failures.length) {
+    console.warn("[webhook]", event.type, event.id, failures.join("; "));
+    return NextResponse.json({ received: true, retry: failures }, { status: 500 });
   }
   return NextResponse.json({ received: true });
 }

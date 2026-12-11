@@ -13,6 +13,7 @@
 import "server-only";
 import { db, normEmail, type Row, type Table } from "./store";
 import * as zoho from "./zoho";
+import { ensureMm3Member, mm3Enabled } from "./mm3";
 
 export type SyncTable = "members" | "leads" | "groups";
 export const SYNCED: SyncTable[] = ["members", "leads", "groups"];
@@ -285,6 +286,26 @@ export async function queueZohoPush(table: SyncTable, rowId: string, patch: Reco
   }
 }
 
+/** Run after the response when inside a request; otherwise now, unawaited. Errors are logged. */
+async function runAfter(fn: () => Promise<void>) {
+  const run = () => fn().catch((e) => console.error("[zoho-sync] background", e));
+  try {
+    const { after } = await import("next/server");
+    after(run);
+  } catch {
+    void run();
+  }
+}
+
+/**
+ * MM3 is only for members from a paid app sign-up. Zoho's own flow makes the MM3 member when a
+ * Contact is created, so older members already have one (or were left without on purpose).
+ */
+async function joinedThroughApp(memberId: string) {
+  const signups = await db.list("signups", { eq: { member_id: memberId } }).catch(() => []);
+  return signups.some((s) => s.status === "paid" || s.status === "complete");
+}
+
 /** Push one row. `only`: the changed app columns (ignored on the first push of a row). */
 export async function pushRow(table: SyncTable, rowId: string, only: string[] | null = null): Promise<{ ok: boolean; zohoId?: string; error?: string }> {
   const row = await db.get(table as Table, rowId);
@@ -309,6 +330,12 @@ export async function pushRow(table: SyncTable, rowId: string, only: string[] | 
 
     if (res.ok) {
       await saveLink(table, rowId, { zoho_id: res.id, status: "ok" });
+      // A member who joined through the app needs an MM3 member and number. That needs their
+      // Contact, so it runs here, after this push; never on the caller's time.
+      if (table === "members" && row.membership_status === "Active" && !row.mmid && mm3Enabled() && (await joinedThroughApp(rowId))) {
+        const zohoId = res.id;
+        runAfter(() => ensureMm3Member(row, zohoId).then(() => undefined));
+      }
       return { ok: true, zohoId: res.id };
     }
     const error = `${res.code}: ${res.message}${res.details ? ` ${JSON.stringify(res.details)}` : ""}`.slice(0, 500);
