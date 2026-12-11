@@ -257,7 +257,8 @@ async function createCheckout(s: Row, member: Row, existingCustomer: string | nu
   }
   if (member.stripe_customer_id !== customerId) await db.update("members", member.id, { stripe_customer_id: customerId });
 
-  const lines = ((s.quote_lines as QuoteLine[]) ?? []).filter((l) => l.amount > 0 || l.key === "group_membership");
+  // Monthly add-ons on the Six-Month Bundle aren't in Checkout: they start after payment (startMonthlyAddOns).
+  const lines = ((s.quote_lines as QuoteLine[]) ?? []).filter((l) => (l.amount > 0 || l.key === "group_membership") && !l.monthly);
   if (!lines.length) throw new Error("Nothing to charge: the sign-up has no plan, course or group.");
   const recurring = s.interval === "month" || s.interval === "6 months";
   const total = Number(s.total ?? 0);
@@ -343,18 +344,22 @@ export async function markPaid(signupId: string) {
   return db.get("signups", signupId);
 }
 
-// Add-ons get their own subscriptions (member-subs.ts). The subscription webhook does this too
-// and retries on failure, so a failure here is only logged.
+// After payment, add-ons get subscriptions of their own (member-subs.ts): split off the membership
+// when STRIPE_SPLIT_ADDONS=1, and started fresh for a Six-Month Bundle's monthly add-ons. The
+// subscription webhook does both too and retries on failure, so a failure here is only logged.
 async function splitAfterCheckout(s: Row) {
-  const { splitAddOns, splitEnabled } = await import("./member-subs");
+  const { splitAddOns, startMonthlyAddOns } = await import("./member-subs");
   const sessionId = String(s.stripe_session_id ?? "");
-  if (!splitEnabled() || !stripe || !sessionId.startsWith("cs_")) return;
+  if (!stripe || !sessionId.startsWith("cs_")) return;
   try {
     const session = await stripe.checkout.sessions.retrieve(sessionId);
     const subId = typeof session.subscription === "string" ? session.subscription : session.subscription?.id;
-    if (subId) await splitAddOns(subId);
+    if (subId) {
+      await splitAddOns(subId);
+      await startMonthlyAddOns(subId);
+    }
   } catch (e) {
-    console.error("[integration] add-on split failed; the webhook will retry", s.id, e);
+    console.error("[integration] add-on subscriptions failed; the webhook will retry", s.id, e);
   }
 }
 

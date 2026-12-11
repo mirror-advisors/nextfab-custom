@@ -42,28 +42,10 @@
       "amount": 2900,
       "interval": "month"
     },
-    "addon_adobe_6mo": {
-      "name": "Add-on: Adobe Software (6 months)",
-      "amount": 17400,
-      "interval": "month",
-      "interval_count": 6
-    },
-    "addon_shipping_6mo": {
-      "name": "Add-on: Shipping & Purchasing (6 months)",
-      "amount": 17400,
-      "interval": "month",
-      "interval_count": 6
-    },
     "addon_access24": {
       "name": "Add-on: 24-Hour Access",
       "amount": 4900,
       "interval": "month"
-    },
-    "addon_access24_6mo": {
-      "name": "Add-on: 24-Hour Access (6 months)",
-      "amount": 29400,
-      "interval": "month",
-      "interval_count": 6
     },
     "group_membership": {
       "name": "Group membership (billed to group)",

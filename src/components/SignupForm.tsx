@@ -3,29 +3,20 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  ADDONS, DISCOUNT_PLANS, DISCOUNT_TYPES, PLANS, SIGNUP_TYPES, computeQuote, couponSummary, money,
+  ADDONS, DISCOUNT_PLANS, DISCOUNT_TYPES, PLANS, SIGNUP_TYPES, computeQuote, couponSummary, money, monthlyExtra,
   type AddonId, type Coupon, type DiscountPlanId, type PlanId, type SignupType,
 } from "@/lib/pricing";
 import { MSG, ageOn, checkFile, validateSignup, type FieldErrors } from "@/lib/validation";
 import { DateSelect, Field, PhoneInput } from "./fields";
 import { shrinkImage } from "@/lib/shrink-image";
 import SignaturePad from "./SignaturePad";
+import { SIGN_STATEMENT, TERMS } from "@/lib/terms";
 import { openInTopWindow, scrollToElement, scrollToTop } from "@/lib/embed-client";
 
 type Group = { id: string; name: string; code: string; is_subtenant: boolean };
 type Course = { id: string; name: string; level: string; start_date: string; price: number };
 
 export type SignupInitial = Record<string, string> & { hasPhoto?: string; hasProof?: string };
-
-const TERMS = `NEXTFAB MEMBERSHIP AGREEMENT (v2026-01)
-
-1. Membership. Membership grants access to NextFab facilities during staffed hours, subject to completing required safety orientation and proficiency checks for each tool.
-2. Billing. Recurring memberships renew automatically at the selected interval until cancelled with 30 days' written notice. Annual Contract memberships are a 12-month commitment.
-3. Safety. Members must follow all posted safety rules and staff instructions, wear appropriate PPE, and never operate equipment they are not checked out on.
-4. Assumption of Risk & Release. Member acknowledges the inherent risks of using tools and machinery and releases NextFab, its staff and agents from liability to the fullest extent permitted by law.
-5. Conduct. Members agree to the NextFab Code of Conduct. NextFab may suspend or terminate membership for violations.
-6. Media. NextFab may photograph activities in the space for promotional use; members may opt out in writing.
-7. Member ID. The photo provided will be printed on your member badge and used for access control.`;
 
 /** Set when the form is shown in an iframe on NextFab's own website (/embed/...). */
 export type EmbedOptions = {
@@ -259,21 +250,21 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
                   {(Object.keys(ADDONS) as AddonId[]).filter((id) => !(id === "credits" && plan === "six_month")).map((id) => (
                     <div key={id} className="flex flex-wrap items-center gap-4 p-4">
                       <div className="min-w-0 flex-1">
-                        <p className="font-medium">{ADDONS[id].label} <span className="text-nf-blue">{plan === "six_month" ? `${money(ADDONS[id].price * 6)} / 6 months` : `${money(ADDONS[id].price)}/month`}</span></p>
+                        <p className="font-medium">{ADDONS[id].label} <span className="text-nf-blue">{money(ADDONS[id].price)} / month</span></p>
                         <p className="text-sm text-gray-500">{ADDONS[id].details}</p>
                       </div>
                       <div className="flex overflow-hidden rounded-full border border-gray-300 text-sm">
                         {(["yes", "no"] as const).map((yn) => (
                           <label key={yn} className={`cursor-pointer px-4 py-2.5 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-inset has-[:focus-visible]:ring-nf-sky ${(addons[id] ? "yes" : "no") === yn ? "bg-nf-blue text-white" : "bg-white"}`}>
                             <input type="radio" className="sr-only" name={`addon_${id}`} value={yn} checked={(addons[id] ? "yes" : "no") === yn} onChange={() => setAddons((a) => ({ ...a, [id]: yn === "yes" }))} />
-                            {yn === "yes" ? (id === "access24" ? "Yes, notify me" : "Yes") : "No"}
+                            {yn === "yes" ? (id === "access24" ? "Yes, notify me when I'm eligible" : "Yes") : "No"}
                           </label>
                         ))}
                       </div>
                     </div>
                   ))}
                 </div>
-                {plan === "six_month" && <p className="mt-2 text-sm text-gray-500">Credit Bundle isn&apos;t offered with the Six-Month Bundle — $1,200 in credits are already included.</p>}
+                {plan === "six_month" && <p className="mt-2 text-sm text-gray-500">Credit Bundle isn&apos;t offered with the Six-Month Bundle — $1,200 in credits are already included. Add-ons are billed monthly, separately from the bundle, starting today.</p>}
               </div>
             )}
           </Section>
@@ -387,7 +378,7 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
           <div role="region" aria-labelledby="terms-label" className="h-48 overflow-y-auto whitespace-pre-line border border-gray-200 bg-gray-50 p-4 text-sm leading-6 text-gray-700" tabIndex={0}>{TERMS}</div>
           <label id="agree_terms" className="mt-4 flex items-start gap-3 text-sm">
             <input type="checkbox" name="agree_terms" className="mt-0.5 h-4 w-4 accent-nf-blue" onChange={(e) => e.target.checked && setErr("agree_terms")} />
-            I have read and agree to the NextFab Membership Agreement.
+            {SIGN_STATEMENT}
           </label>
           {errors.agree_terms && <p className="nf-err">{errors.agree_terms}</p>}
 
@@ -407,9 +398,9 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
           <ul className="mt-5 space-y-2 text-sm">
             {quote.lines.length === 0 && <li className="text-white/50">{type === "group" ? "Select your group" : type === "maker-series" ? "Select a course" : plan === "discounted" ? "Choose your discounted plan" : "Select a plan"} to see your total.</li>}
             {quote.lines.map((l) => (
-              <li key={l.label} className="flex justify-between gap-3"><span className="text-white/80">{l.label}</span><span>{money(l.amount)}</span></li>
+              <li key={l.label} className="flex justify-between gap-3"><span className="text-white/80">{l.label}</span><span>{money(l.amount)}{l.monthly ? " / mo" : ""}</span></li>
             ))}
-            {type === "membership" && addons.access24 && plan && <li className="flex justify-between gap-3 text-white/50"><span>24-Hour Access (billed once approved)</span><span>{plan === "six_month" ? `${money(ADDONS.access24.price * 6)} / 6 mo` : `${money(ADDONS.access24.price)} / mo`}</span></li>}
+            {type === "membership" && addons.access24 && plan && <li className="flex justify-between gap-3 text-white/50"><span>24-Hour Access (billed once approved)</span><span>{money(ADDONS.access24.price)} / mo</span></li>}
           </ul>
           <dl className="mt-5 space-y-2 border-t border-white/15 pt-4 text-sm">
             <div className="flex justify-between"><dt>Sub Total</dt><dd>{money(quote.subtotal)}</dd></div>
@@ -425,8 +416,11 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
                   // a 3-month coupon only covers the first payment.
                   const per = quote.interval === "6 months" ? 6 : 1;
                   const payments = coupon?.duration === "repeating" ? Math.ceil((coupon.duration_in_months ?? 1) / per) : 0;
-                  if (quote.discount > 0 && payments > 1) return `${money(quote.total)} / ${quote.interval} for the first ${payments} payments, then ${money(quote.subtotal)}`;
-                  return `Then ${money(coupon?.duration === "forever" && quote.discount > 0 ? quote.total : quote.subtotal)} / ${quote.interval}`;
+                  // Monthly add-ons on the Six-Month Bundle are billed apart from it.
+                  const extra = monthlyExtra(quote);
+                  const monthly = extra > 0 ? ` + ${money(extra)} / month` : "";
+                  if (quote.discount > 0 && payments > 1) return `${money(quote.total - extra)} / ${quote.interval} for the first ${payments} payments, then ${money(quote.subtotal - extra)}${monthly}`;
+                  return `Then ${money((coupon?.duration === "forever" && quote.discount > 0 ? quote.total : quote.subtotal) - extra)} / ${quote.interval}${monthly}`;
                 })()}
               </p>
             )}

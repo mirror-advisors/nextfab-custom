@@ -5,7 +5,7 @@ import Stripe from "stripe";
 import { mainUrl } from "./main-site";
 import { stripe, stripeMode, catalogPrices, productId, catalogNames, runIntegration } from "./integration";
 import { db, type Row } from "./store";
-import { pickMembership, splitEnabled, memberSubscriptions, periodEnd, addOnParams, LIVE } from "./member-subs";
+import { pickMembership, splitEnabled, memberSubscriptions, periodEnd, addOnParams, LIVE, isSixMonth, monthlyAddOnParams } from "./member-subs";
 
 export { stripeMode };
 const cents = (n: number) => Math.round(n * 100);
@@ -341,9 +341,10 @@ export const stripeDashboardUrl = (path: string) =>
   `https://dashboard.stripe.com/${stripeMode === "live" ? "" : "test/"}${path}`;
 
 /**
- * Adds 24-hour access (monthly, or 6-monthly on the Six-Month Bundle). With STRIPE_SPLIT_ADDONS=1
- * it's its own subscription, billed with the membership from its next renewal (the rest of this
- * period is charged now); otherwise it's added to the membership subscription, prorated.
+ * Adds 24-hour access ($49 a month). On the Six-Month Bundle it's always a monthly subscription
+ * of its own, charged from today, as NextFab bills it. Otherwise, with STRIPE_SPLIT_ADDONS=1 it's
+ * its own subscription billed with the membership from its next renewal (the rest of this period
+ * is charged now), or else it's added to the membership subscription, prorated.
  */
 export async function addAccess24Billing(customerId: string | null | undefined, idem: string) {
   const s = need();
@@ -352,10 +353,14 @@ export async function addAccess24Billing(customerId: string | null | undefined, 
   if (!sub) throw new Error("No active membership subscription to add 24-hour access to.");
   const keys = all.flatMap((x) => x.items.data.map((i) => i.price.lookup_key?.slice(3) ?? ""));
   if (keys.some((k) => k.startsWith("addon_access24"))) return { added: false, summary: "24-hour access is already billed" };
-  const key = keys.includes("plan_six_month") ? "addon_access24_6mo" : "addon_access24";
+  const key = "addon_access24";
   const price = (await catalogPrices()).get(key);
   if (!price) throw new Error(`Price ${key} isn't in the Stripe catalog. Run scripts/stripe-seed.mjs.`);
-  const per = `$${(price.unit_amount ?? 0) / 100} per ${key.endsWith("6mo") ? "6 months" : "month"}`;
+  const per = `$${(price.unit_amount ?? 0) / 100} per month`;
+  if (isSixMonth(sub)) {
+    await s.subscriptions.create(monthlyAddOnParams(sub, price.id, { nf_addon: key }), { idempotencyKey: `access24:${sub.id}:${idem}` });
+    return { added: true, summary: `Added 24-hour access (${per}) as its own monthly subscription; the first month is charged now` };
+  }
   if (splitEnabled()) {
     const params = addOnParams(sub, { price: price.id }, periodEnd(sub), { nf_addon: key });
     params.proration_behavior = "create_prorations";

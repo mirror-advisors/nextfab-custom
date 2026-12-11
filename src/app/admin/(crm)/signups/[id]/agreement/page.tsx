@@ -1,9 +1,10 @@
 import { notFound } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
 import { db, fileUrl } from "@/lib/store";
-import { money } from "@/lib/pricing";
+import { money, totalText } from "@/lib/pricing";
 import { fmtDate, fmtDateTime } from "@/components/admin/ui";
 import PrintButton from "@/components/admin/PrintButton";
+import { SIGN_STATEMENT, TERMS, TERMS_VERSION } from "@/lib/terms";
 
 // Printable signed agreement (browser "Save as PDF"), replacing Zoho's generated PDF.
 export default async function Agreement({ params }: { params: Promise<{ id: string }> }) {
@@ -25,7 +26,12 @@ export default async function Agreement({ params }: { params: Promise<{ id: stri
       <p>Emergency contact: {String(s.ec_first_name)} {String(s.ec_last_name)}, {String(s.ec_phone)}</p>
       <h2 className="mt-4 font-semibold uppercase tracking-wider text-gray-500">Selection</h2>
       <ul>{lines.map((l) => <li key={l.label}>{l.label}: {money(l.amount)}</li>)}</ul>
-      <p>Sub Total {money(Number(s.subtotal))} · Coupon {money(Number(s.coupon_discount ?? 0))} · <b>Total {money(Number(s.total))}{s.interval && s.interval !== "one-time" ? ` / ${s.interval}` : ""}</b></p>
+      <p>Sub Total {money(Number(s.subtotal))} · Coupon {money(Number(s.coupon_discount ?? 0))} · <b>Total {totalText(s)}</b></p>
+      <h2 className="mt-4 font-semibold uppercase tracking-wider text-gray-500">Terms & Conditions</h2>
+      {String(s.terms_version) === TERMS_VERSION
+        ? <div className="whitespace-pre-line text-[11px] leading-5">{TERMS}</div>
+        : <p className="text-gray-500">Signed under an earlier version ({String(s.terms_version)}) of the agreement; the current text isn&apos;t shown for it.</p>}
+      <p className="mt-3">{SIGN_STATEMENT}</p>
       <h2 className="mt-4 font-semibold uppercase tracking-wider text-gray-500">Signature</h2>
             {sig && <img src={sig} alt="signature" className="h-28 border-b" />}
       <p className="text-gray-500">Signed electronically {fmtDateTime(s.signed_at, true)} from IP {String(s.signer_ip ?? "unknown")}</p>

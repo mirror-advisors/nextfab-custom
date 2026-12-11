@@ -5,7 +5,7 @@
 import Stripe from "stripe";
 import { db, type Row } from "./store";
 import { stripe, catalogPrices, catalogNames } from "./integration";
-import { memberSubscriptions, periodEnd, productName, splitEnabled, addOnParams, isAppAddon, type MemberSubs } from "./member-subs";
+import { memberSubscriptions, periodEnd, productName, splitEnabled, addOnParams, monthlyAddOnParams, isAppAddon, type MemberSubs } from "./member-subs";
 import { PLANS, DISCOUNT_PLANS, ADDONS, type AddonId, type PlanId, type DiscountPlanId } from "./pricing";
 
 export type RequestType = "cancel" | "plan_change" | "group_remove" | "other";
@@ -80,14 +80,14 @@ async function nameItems(subs: MemberSubs) {
 }
 const subLabel = (s: Stripe.Subscription) => s.items.data.map(itemName).join(" + ");
 
-/** Target catalog keys for a plan change: the chosen plan plus add-ons on the same billing cycle. */
+/** Target catalog keys for a plan change: the chosen plan plus its add-ons (always monthly, as on nextfab.com). */
 function targetKeys(details: Record<string, unknown>, lines: Line[]) {
   const plan = String(details.plan ?? "");
   const six = plan === "plan_six_month";
   const addons = new Set(((details.addons as string[]) ?? []).filter((a) => !(six && a === "credits"))); // credits are in the bundle
   // 24-hour access is approved and billed separately: a plan change keeps it (on the new billing cycle).
   if (lines.some((l) => l.key.startsWith("addon_access24"))) addons.add("access24");
-  return [plan, ...[...addons].map((a) => (six ? `addon_${a}_6mo` : `addon_${a}`))];
+  return [plan, ...[...addons].map((a) => `addon_${a}`)];
 }
 
 /** Monthly ↔ six-month changes restart the billing period, so Stripe charges the new period now. */
@@ -119,12 +119,16 @@ async function planChangePlan(details: Record<string, unknown>, subs: MemberSubs
     ...(current.has(keys[0]) ? [] : [{ price: prices.get(keys[0])?.id ?? "" }]),
   ];
   const newAddons = keys.slice(1).filter((k) => !current.has(k));
-  // Add-ons go on their own subscription when splitting is on; otherwise onto the membership one, as before.
-  if (!splitEnabled()) membershipItems.push(...newAddons.map((k) => ({ price: prices.get(k)?.id ?? "" })));
-  const separateNew = splitEnabled() ? newAddons : [];
+  // On the Six-Month Bundle, monthly add-ons can't share its subscription: each starts as its own,
+  // charged from today. Otherwise they go on their own subscription when splitting is on, billed
+  // with the membership; or else onto the membership one, as before.
+  const six = keys[0] === "plan_six_month";
+  const startNow = six ? newAddons : [];
+  if (!six && !splitEnabled()) membershipItems.push(...newAddons.map((k) => ({ price: prices.get(k)?.id ?? "" })));
+  const separateNew = !six && splitEnabled() ? newAddons : [];
   // Add-ons being dropped that have a subscription of their own end at their period end.
   const endSubs = subs.addons.filter((s) => appAddon(s) && s.items.data.every((i) => isAddonKey(keyOf(i)) && !keys.includes(keyOf(i))));
-  return { sub, keys, prices, missing, newPeriod, membershipItems, separateNew, endSubs, lines };
+  return { sub, keys, prices, missing, newPeriod, membershipItems, separateNew, startNow, endSubs, lines };
 }
 
 /** A membership item from NextFab's own prices (no nf_ lookup key): replaced by the new plan. */
@@ -175,11 +179,11 @@ export async function previewRequest(req: Row, member: Row): Promise<Preview> {
     if (problems.length || !sub || !stripe) return { ok: false, problems, lines, effective: null };
     const p = await planChangePlan(details, subs);
     if (p.missing.length) problems.push(`Not in the Stripe catalog: ${p.missing.join(", ")}`);
-    if (p.newPeriod && (p.endSubs.length || p.separateNew.length || subs.addons.some(appAddon))) {
-      problems.push("This member's add-ons are separate subscriptions, and moving them between monthly and six-month billing isn't automated. Make this change in the Stripe dashboard.");
+    if (p.newPeriod && (p.keys.length > 1 || p.lines.some((l) => isAddonKey(l.key)) || subs.addons.some(appAddon))) {
+      problems.push("This member has add-ons, and moving between monthly and six-month billing with add-ons isn't automated. Make this change in the Stripe dashboard.");
     }
     if (problems.length) return { ok: false, problems, lines, effective: null };
-    if (!p.membershipItems.length && !p.separateNew.length && !p.endSubs.length) return { ok: false, problems: ["That is already the member's plan."], lines, effective: null };
+    if (!p.membershipItems.length && !p.separateNew.length && !p.startNow.length && !p.endSubs.length) return { ok: false, problems: ["That is already the member's plan."], lines, effective: null };
     lines.push(`From: ${p.lines.filter((l) => l.key || l.sub === sub).map((l) => itemName(l.item)).join(" + ")}`);
     lines.push(`To: ${p.keys.map((k) => names[k] ?? k).join(" + ")}`);
     const customer = String(member.stripe_customer_id);
@@ -210,6 +214,11 @@ export async function previewRequest(req: Row, member: Row): Promise<Preview> {
         const today = Math.round(((p.prices.get(k)!.unit_amount ?? 0) * share)) / 100;
         amountToday += today;
         lines.push(`${names[k] ?? k}: its own subscription, about ${money(today)} today for the rest of this period, then billed with the membership from ${iso(anchor)}.`);
+      }
+      for (const k of p.startNow) {
+        const today = (p.prices.get(k)!.unit_amount ?? 0) / 100;
+        amountToday += today;
+        lines.push(`${names[k] ?? k}: its own monthly subscription, ${money(today)} charged today, then every month.`);
       }
       for (const s of p.endSubs) lines.push(`${subLabel(s)} ends on ${iso(periodEnd(s))} (no credit for the rest of that period).`);
       return { ok: true, problems, lines, effective: new Date().toISOString().slice(0, 10), nextAmount, amountToday };
@@ -269,6 +278,9 @@ export async function applyRequest(req: Row, member: Row, idem: string): Promise
       const params = addOnParams(sub, { price: p.prices.get(k)!.id }, periodEnd(sub), { nf_addon: k, nf_request: String(req.id) });
       params.proration_behavior = "create_prorations";
       await stripe.subscriptions.create(params, { idempotencyKey: `plan:${req.id}:${k}:${idem}` });
+    }
+    for (const k of p.startNow) {
+      await stripe.subscriptions.create(monthlyAddOnParams(sub, p.prices.get(k)!.id, { nf_addon: k, nf_request: String(req.id) }), { idempotencyKey: `plan:${req.id}:${k}:${idem}` });
     }
     for (const s of p.endSubs) {
       await stripe.subscriptions.update(s.id, { cancel_at_period_end: true, metadata: { nf_plan_request: String(req.id) } }, { idempotencyKey: `plan:${req.id}:${s.id}:${idem}` });

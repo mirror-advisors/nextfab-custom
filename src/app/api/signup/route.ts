@@ -5,6 +5,7 @@ import { validateSignup, checkFile, looksLikeAllowedFile } from "@/lib/validatio
 import { runIntegration, lookupCoupon, confirmCheckout, UserFacingError } from "@/lib/integration";
 import { rateLimit, clientIp } from "@/lib/rate-limit";
 import { safeEmbedReturn } from "@/lib/embed-origins";
+import { TERMS_VERSION } from "@/lib/terms";
 
 const isUuid = (v: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 async function realFile(f: File | null) {
@@ -154,7 +155,7 @@ export async function POST(req: Request) {
     ec_phone: f.ec_phone,
     signature_path,
     signed_at: new Date().toISOString(),
-    terms_version: "2026-01",
+    terms_version: TERMS_VERSION,
     signer_ip: req.headers.get("x-forwarded-for")?.split(",")[0] ?? null,
     status: "submitted",
     integration_status: "Pending",

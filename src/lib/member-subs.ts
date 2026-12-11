@@ -8,7 +8,9 @@
 //     charge, no credit). Off unless STRIPE_SPLIT_ADDONS=1.
 import "server-only";
 import Stripe from "stripe";
-import { stripe } from "./integration";
+import { catalogPrices, stripe } from "./integration";
+import { db } from "./store";
+import type { QuoteLine } from "./pricing";
 
 export const splitEnabled = () => process.env.STRIPE_SPLIT_ADDONS === "1";
 
@@ -162,4 +164,51 @@ export async function splitAddOns(subscriptionId: string): Promise<number> {
     moved++;
   }
   return moved;
+}
+
+/** A monthly add-on as its own subscription, billed from now (the Six-Month Bundle's add-ons, 24h access on it). */
+export function monthlyAddOnParams(from: Stripe.Subscription, price: string, extraMeta: Record<string, string>): Stripe.SubscriptionCreateParams {
+  const params = addOnParams(from, { price }, 0, extraMeta);
+  delete params.billing_cycle_anchor;
+  return params;
+}
+
+export const isSixMonth = (sub: Stripe.Subscription) =>
+  sub.items.data.some((i) => i.price.recurring?.interval === "month" && i.price.recurring.interval_count === 6);
+
+/**
+ * Six-Month Bundle sign-ups: Checkout only holds the bundle (it can't mix 6-month and monthly
+ * prices), so each monthly add-on the member chose starts here as its own subscription, charged
+ * now to the card saved at Checkout, the way NextFab bills them today. Runs from the thank-you
+ * page and the subscription webhook; a created one is found by its nf_signup_addon metadata and
+ * each create carries an idempotency key. Not behind STRIPE_SPLIT_ADDONS. Returns the number started.
+ */
+export async function startMonthlyAddOns(subscriptionId: string): Promise<number> {
+  if (!stripe) return 0;
+  const sub = await stripe.subscriptions.retrieve(subscriptionId, { expand: ["latest_invoice"] });
+  const signupId = sub.metadata.signup_id;
+  if (!signupId || !["active", "trialing"].includes(sub.status) || !isSixMonth(sub)) return 0;
+  const inv = sub.latest_invoice;
+  if (!inv || typeof inv === "string" || inv.status !== "paid") return 0; // a bank debit still clearing
+  const signup = await db.get("signups", signupId);
+  const wanted = ((signup?.quote_lines as QuoteLine[] | undefined) ?? []).filter((l) => l.monthly && l.key);
+  if (!wanted.length) return 0;
+  const customer = typeof sub.customer === "string" ? sub.customer : sub.customer.id;
+  const existing = (await stripe.subscriptions.list({ customer, status: "all", limit: 50 })).data;
+  const prices = await catalogPrices();
+  let started = 0;
+  for (const line of wanted) {
+    const tag = `${signupId}:${line.key}`;
+    if (existing.some((x) => x.metadata.nf_signup_addon === tag && x.status !== "incomplete_expired")) continue;
+    const price = prices.get(line.key);
+    if (!price) throw new Error(`Price nf_${line.key} isn't in the Stripe catalog`);
+    try {
+      await stripe.subscriptions.create(monthlyAddOnParams(sub, price.id, { nf_addon: line.key, nf_signup_addon: tag }), { idempotencyKey: `signup-addon:${tag}` });
+      started++;
+    } catch (e) {
+      if ((e as Stripe.errors.StripeError).type === "StripeIdempotencyError") continue; // the other caller has it
+      throw e;
+    }
+  }
+  return started;
 }
