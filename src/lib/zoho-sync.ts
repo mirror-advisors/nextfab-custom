@@ -11,7 +11,7 @@
 // Bookkeeping lives in zoho_links / zoho_state (migration 0011), never on the app's own rows, so
 // app saves keep working even if that migration hasn't run.
 import "server-only";
-import { db, normEmail, type Row, type Table } from "./store";
+import { db, DuplicateError, normEmail, type Row, type Table } from "./store";
 import * as zoho from "./zoho";
 import { ensureMm3Member, mm3Enabled } from "./mm3";
 
@@ -306,16 +306,54 @@ async function joinedThroughApp(memberId: string) {
   return signups.some((s) => s.status === "paid" || s.status === "complete");
 }
 
+/**
+ * One push per row at a time. A sign-up saves the member and then its Stripe customer ID, and
+ * each save queues a push: run together, both find no Zoho record yet and both create one
+ * (two Contacts). The second waits here, then sees the first's record and updates it. The lock is
+ * a zoho_state row (name is unique); one older than a minute is from a crashed run.
+ */
+async function withPushLock<T>(key: string, run: () => Promise<T>): Promise<T> {
+  const name = `push-lock:${key}`;
+  for (let i = 0; ; i++) {
+    try {
+      await db.rawInsert("zoho_state", { name, value: new Date().toISOString() });
+      break;
+    } catch (e) {
+      if (!(e instanceof DuplicateError)) throw e;
+      const held = await db.findOne("zoho_state", { name }).catch(() => null);
+      if (held && Date.now() - Date.parse(String(held.value)) > 60_000) {
+        await db.remove("zoho_state", held.id).catch(() => {});
+        continue;
+      }
+      if (i >= 100) throw new Error(`Zoho push for ${key} still busy after 30s`);
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
+  try {
+    return await run();
+  } finally {
+    const held = await db.findOne("zoho_state", { name }).catch(() => null);
+    if (held) await db.remove("zoho_state", held.id).catch(() => {});
+  }
+}
+
 /** Push one row. `only`: the changed app columns (ignored on the first push of a row). */
 export async function pushRow(table: SyncTable, rowId: string, only: string[] | null = null): Promise<{ ok: boolean; zohoId?: string; error?: string }> {
+  if (table === "members") {
+    const row = await db.get(table as Table, rowId);
+    if (row?.group_id) {
+      const g = await linkFor("groups", String(row.group_id));
+      if (!g?.zoho_id) await pushRow("groups", String(row.group_id));
+    }
+  }
+  return withPushLock(`${table}:${rowId}`, () => pushRowNow(table, rowId, only));
+}
+
+async function pushRowNow(table: SyncTable, rowId: string, only: string[] | null): Promise<{ ok: boolean; zohoId?: string; error?: string }> {
   const row = await db.get(table as Table, rowId);
   if (!row) return { ok: false, error: "Row not found" };
   const mod = MODULE[table];
   try {
-    if (table === "members" && row.group_id) {
-      const g = await linkFor("groups", String(row.group_id));
-      if (!g?.zoho_id) await pushRow("groups", String(row.group_id));
-    }
     const link = await linkFor(table, rowId);
     const first = !link?.zoho_id;
     const rec = await toZoho(table, row, first ? null : only);
