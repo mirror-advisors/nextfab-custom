@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { can, logout, requireStaff, ROLES, type Perm } from "@/lib/auth";
 import { usingSupabase } from "@/lib/store";
+import { zohoLabel } from "@/lib/zoho-sync";
 import { stripeMode } from "@/lib/integration";
 import { openCount } from "@/lib/inbox";
 import { Logo } from "@/components/SiteHeader";
@@ -47,6 +48,7 @@ export default async function CrmLayout({ children }: { children: React.ReactNod
           <p className="text-[13px] text-white">{me.name}</p>
           <p>{ROLES[me.role]}</p>
           <p className="pt-1">DB: {usingSupabase ? "Supabase" : "Local file (demo)"}</p>
+          <p>Zoho: {zohoLabel()}</p>
           <form action={signOut}><button className="mt-2 text-white/70 hover:text-white">Sign out</button></form>
         </div>
       </aside>
