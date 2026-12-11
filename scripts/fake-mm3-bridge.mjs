@@ -5,6 +5,8 @@
 //   MM3_ENABLED=1 MM3_BRIDGE_URL=http://localhost:3999 MM3_BRIDGE_KEY=test npm run dev
 //
 // FAKE_MM3_409=1 makes new-mm3-member answer 409 (duplicate name + email), as MM3 can.
+// A body with "testing": true creates nothing, as the real bridge does. What the real one
+// answers then isn't known yet; this one answers { testing: true }.
 import http from "node:http";
 
 const port = Number(process.env.PORT || 3999);
@@ -32,6 +34,7 @@ http.createServer(async (req, res) => {
     console.log("new-mm3-member ←", body);
     if (!body.zoho_id || !body.member_number) return send(400, { error: "zoho_id and member_number are required" });
     if (process.env.FAKE_MM3_409 === "1") return send(409, { error: "Duplicate" });
+    if (body.testing === true) return send(200, { testing: true });
     return send(200, { mm3_id: `FAKE-${body.member_number}`, username: `fake${body.member_number}` });
   }
   send(404, { error: "not found" });

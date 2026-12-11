@@ -4,9 +4,12 @@
 //   2. POST {bridge}/new-mm3-member  {zoho_id, member_number} → { mm3_id, username }
 // then Member_Number_PKID, MM3_ID and Login_Username go onto the Zoho Contact.
 //
-// The bridge has no test target: every call creates a real MM3 member. So it's off unless
-//   MM3_ENABLED=1, MM3_BRIDGE_URL and MM3_BRIDGE_KEY are set, and a non-local bridge also
-//   needs MM3_ALLOW_LIVE=1. For local tests run scripts/fake-mm3-bridge.mjs.
+// The bridge talks to live MM3, so it's off unless MM3_ENABLED=1, MM3_BRIDGE_URL and
+//   MM3_BRIDGE_KEY are set, and a non-local bridge also needs MM3_ALLOW_LIVE=1.
+//   For local tests run scripts/fake-mm3-bridge.mjs.
+// MM3_TESTING=1 adds "testing": true to new-mm3-member, which the bridge answers without
+//   creating an MM3 member. The app then saves nothing from the answer (no MM3_ID, login or
+//   mmid) and only records it in zoho_state. new-member-number is still a real call.
 // The key goes in the URL (zproxy_key), as the bridge expects. Never log the URL.
 //
 // Safe to repeat: the PKID is saved on the Contact before MM3 is called and reused after,
@@ -17,6 +20,8 @@ import * as zoho from "./zoho";
 
 const base = () => (process.env.MM3_BRIDGE_URL ?? "").replace(/\/+$/, "");
 const isLocal = (u: string) => { try { return ["localhost", "127.0.0.1", "[::1]"].includes(new URL(u).hostname); } catch { return false; } };
+
+export const mm3Testing = () => process.env.MM3_TESTING === "1";
 
 export function mm3Enabled(): boolean {
   if (process.env.MM3_ENABLED !== "1" || !base() || !process.env.MM3_BRIDGE_KEY || !zoho.zohoConfigured()) return false;
@@ -62,7 +67,11 @@ async function remember(memberId: string, value: string) {
   else await db.rawInsert("zoho_state", { name, value }).catch(() => {});
 }
 
-export type Mm3Result = { ok: true; mm3Id: string; created: boolean } | { ok: false; error: string } | { ok: true; skipped: string };
+export type Mm3Result =
+  | { ok: true; mm3Id: string; created: boolean }
+  | { ok: false; error: string }
+  | { ok: true; skipped: string }
+  | { ok: true; testing: string };
 
 /** Give a member an MM3 member and number, if they don't have one. `zohoId`: their Contact. */
 export async function ensureMm3Member(member: Row, zohoId: string): Promise<Mm3Result> {
@@ -86,10 +95,13 @@ export async function ensureMm3Member(member: Row, zohoId: string): Promise<Mm3R
       if (!w.ok) return { ok: false, error: `Saving member number ${pkid} on the Contact: ${w.code} ${w.message}` };
     }
 
-    const r = await bridge("/new-mm3-member", { method: "POST", body: { zoho_id: zohoId, member_number: pkid } });
+    const testing = mm3Testing();
+    const r = await bridge("/new-mm3-member", { method: "POST", body: { zoho_id: zohoId, member_number: pkid, ...(testing && { testing: true }) } });
     const text = await r.text();
     // MM3 answers 409 when a member with exactly this name and email already exists.
     if (r.status === 409) return { ok: false, error: `MM3 already has a member with this name and email (409). Link them by hand. ${text.slice(0, 200)}` };
+    // Test call: nothing was created in MM3, so nothing is saved.
+    if (testing) return r.ok ? { ok: true, testing: `HTTP ${r.status} ${text.slice(0, 300)}` } : { ok: false, error: `Bridge new-mm3-member (testing): HTTP ${r.status} ${text.slice(0, 200)}` };
     let body: { mm3_id?: string | number; username?: string } = {};
     try { body = JSON.parse(text); } catch { /* reported below */ }
     if (!r.ok || !body.mm3_id) return { ok: false, error: `Bridge new-mm3-member: HTTP ${r.status} ${text.slice(0, 200)}` };
@@ -101,7 +113,10 @@ export async function ensureMm3Member(member: Row, zohoId: string): Promise<Mm3R
     return { ok: true, mm3Id, created: true };
   });
   const out: Mm3Result = res ?? { ok: true, skipped: "already running" };
-  if (!("skipped" in out)) await remember(String(member.id), out.ok ? `ok ${out.mm3Id}` : `error ${out.error}`.slice(0, 500));
+  if (!("skipped" in out)) {
+    const note = !out.ok ? `error ${out.error}` : "testing" in out ? `testing ${out.testing}` : `ok ${out.mm3Id}`;
+    await remember(String(member.id), note.slice(0, 500));
+  }
   if (!out.ok) console.error("[mm3]", member.id, out.error);
   return out;
 }
