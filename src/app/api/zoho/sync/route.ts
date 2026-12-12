@@ -6,9 +6,10 @@ export const runtime = "nodejs";
 export const maxDuration = 300;
 
 // Zoho catch-up: retries failed pushes and pulls records changed in Zoho since the last run
-// (webhooks aren't retried by Zoho, so this is the safety net). Call it on a schedule:
+// (webhooks aren't retried by Zoho, so this is the safety net), and finishes paid sign-ups'
+// details on the Contact. Runs every 15 minutes (vercel.json "zoho-catch-up"):
 //   GET /api/zoho/sync   with   Authorization: Bearer $CRON_SECRET
-// Vercel cron sends that header itself when CRON_SECRET is set on the project.
+// Vercel's scheduler sends that header itself when CRON_SECRET is set on the project.
 function authorized(req: Request) {
   const want = process.env.CRON_SECRET;
   if (!want) return false;
