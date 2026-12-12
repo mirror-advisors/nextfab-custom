@@ -183,6 +183,7 @@ export async function runIntegration(signupId: string, opts: { returnUrl?: strin
       // Subtenants don't pay here, so staff confirm them before they become Active.
       s = await db.update("signups", s.id, { status: "complete", integration_status: "Success", integration_error: null });
       await applySignupToMember(s);
+      detailsToZoho(String(s.id));
       return { redirect: `/join/thank-you?t=${s.resume_token}`, signup: s };
     }
 
@@ -341,7 +342,15 @@ export async function markPaid(signupId: string) {
   const paid = await db.update("signups", s.id, { status: "paid", paid_at: new Date().toISOString() });
   await applySignupToMember(paid);
   await splitAfterCheckout(paid);
+  detailsToZoho(String(paid.id));
   return db.get("signups", signupId);
+}
+
+// The agreement link, photo, discount proof and course on the member's Zoho record (zoho-sync.ts),
+// after the response: uploads to Zoho take a few seconds. The catch-up retries what fails.
+function detailsToZoho(signupId: string) {
+  const run = () => import("./zoho-sync").then((m) => m.pushSignupDetails(signupId)).then(() => undefined).catch((e) => console.error("[integration] sign-up details to Zoho", signupId, e));
+  import("next/server").then(({ after }) => after(run)).catch(() => void run());
 }
 
 // After payment, add-ons get subscriptions of their own (member-subs.ts): split off the membership
