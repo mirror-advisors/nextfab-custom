@@ -160,6 +160,39 @@ export async function zohoFetch<T = ZohoBody>(path: string, init: { method?: str
   }
 }
 
+// ---------- files ----------
+/** A multipart POST to /crm/v8{path}. Refreshes an expired token once; no other retries. */
+async function zohoUpload(path: string, file: { bytes: Buffer; name: string; type: string }): Promise<ZohoBody> {
+  await assertWritable();
+  let t = await getToken();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const form = new FormData();
+    form.append("file", new Blob([new Uint8Array(file.bytes)], { type: file.type }), file.name);
+    const res = await fetch(`${t.apiDomain}/crm/${VERSION}${path}`, { method: "POST", headers: { Authorization: `Zoho-oauthtoken ${t.value}` }, body: form, cache: "no-store" });
+    const json = (await res.json().catch(() => ({}))) as ZohoBody;
+    if (res.status === 401 && (json.code === "INVALID_TOKEN" || json.code === "INVALID_OAUTHTOKEN") && attempt === 0) { t = await getToken(t.value); continue; }
+    if (!res.ok) throw new ZohoError(`Zoho upload ${path}: ${json.message ?? res.status}`, json.code, res.status, json.details);
+    return json;
+  }
+  throw new ZohoError(`Zoho upload ${path}: token rejected`);
+}
+
+/**
+ * Upload a file to Zoho's file store; returns its ID, for a file or image upload field as
+ * [{ File_Id__s: id }]. Needs the ZohoCRM.Files.CREATE scope on the refresh token.
+ */
+export async function uploadFile(file: { bytes: Buffer; name: string; type: string }): Promise<string> {
+  const json = await zohoUpload("/files", file);
+  const id = (json.data as { details?: { id?: string } }[] | undefined)?.[0]?.details?.id;
+  if (!id) throw new ZohoError(`Zoho upload /files: no file ID in the answer`);
+  return id;
+}
+
+/** Set a record's own picture (the image shown at the top of the record). */
+export async function uploadRecordImage(module: string, id: string, file: { bytes: Buffer; name: string; type: string }) {
+  await zohoUpload(`/${module}/${id}/photo`, file);
+}
+
 // ---------- records ----------
 export type ZohoRecord = Record<string, unknown> & { id?: string };
 export type WriteResult = { ok: true; id: string; action: "insert" | "update" } | { ok: false; code: string; message: string; details?: unknown };

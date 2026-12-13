@@ -11,7 +11,8 @@
 // Bookkeeping lives in zoho_links / zoho_state (migration 0011), never on the app's own rows, so
 // app saves keep working even if that migration hasn't run.
 import "server-only";
-import { db, DuplicateError, normEmail, type Row, type Table } from "./store";
+import { db, DuplicateError, normEmail, readStoredFile, type Row, type Table } from "./store";
+import { agreementUrl } from "./agreement-link";
 import * as zoho from "./zoho";
 import { ensureMm3Member, mm3Enabled } from "./mm3";
 
@@ -418,6 +419,101 @@ export async function pullRecord(module: string, recOrId: zoho.ZohoRecord | stri
   return { table, rowId: row.id, action };
 }
 
+// ---------- a paid sign-up's details on the member's Contact ----------
+// Zoho's picklist labels for the form's discount types.
+const DISCOUNT_TO_ZOHO: Record<string, string> = {
+  Student: "Student or Recent Graduate", Military: "Military or Veteran", Educator: "Educator", Senior: "Senior", "First Responder": "First Responder", Artisan: "Artisan",
+};
+const zohoDateTime = (iso: unknown) => (iso ? new Date(String(iso)).toISOString().replace(/\.\d{3}Z$/, "+00:00") : null);
+type DetailsDone = { fields?: boolean; image?: boolean; photo?: boolean; proof?: boolean; note?: string };
+
+/**
+ * What the old Zoho form put on the Contact and the member sync doesn't carry: the agreement
+ * (link to the signed copy, and when), the discount type, the Maker Series course, the member
+ * photo (Member_Photo, which MM3's badge uses, and the record's own picture) and the discount
+ * proof. Also the Stage the old form started every new member at ("Signed Membership Agreement
+ * Form") and Payment_Method. Runs once a sign-up is paid; each part is recorded in zoho_state, so
+ * the catch-up only retries what's missing (e.g. files, until the token has the Files scope).
+ *
+ * This update follows ZOHO_TRIGGERS like the member sync. With "workflow" there, setting the
+ * Stage is what runs Zoho's "Send Welcome Email" rule (it fires when a member is edited to meet
+ * its condition, so once). Empty ZOHO_TRIGGERS: no Zoho rules run, as before.
+ *
+ * Deliberately not written: Membership, Discounted_Membership and the add-on Yes/No fields.
+ * Zoho's "Stripe Subscription Creation - Live" function bills whatever it finds in those.
+ */
+export async function pushSignupDetails(signupId: string): Promise<DetailsDone | null> {
+  if (!syncEnabled()) return null;
+  const s = await db.get("signups", signupId);
+  if (!s?.member_id || !["paid", "complete"].includes(String(s.status))) return null;
+  const key = `signup-zoho:${signupId}`;
+  const done: DetailsDone = JSON.parse((await getState(key)) ?? "{}");
+  const wantPhoto = Boolean(s.photo_path), wantProof = Boolean(s.discount_proof_path);
+  if (done.fields && (!wantPhoto || (done.image && done.photo)) && (!wantProof || done.proof)) return done;
+
+  const memberId = String(s.member_id);
+  let zohoId = (await linkFor("members", memberId))?.zoho_id ?? null;
+  if (!zohoId) zohoId = (await pushRow("members", memberId)).zohoId ?? null;
+  if (!zohoId) return null; // the member push failed; it's retried by the catch-up, and so is this
+
+  return withPushLock(`members:${memberId}`, async () => {
+    const rec: zoho.ZohoRecord & { id: string } = { id: zohoId! };
+    if (!done.fields) {
+      // Zoho's website fields refuse localhost addresses; a local test run just goes without.
+      const link = agreementUrl(signupId);
+      if (link.startsWith("https://")) rec.Agreement_Link = link;
+      if (s.signed_at) rec.Agreement_Signed_At = zohoDateTime(s.signed_at);
+      if (s.plan === "discounted" && s.discount_type) rec.Apply_for_discounted_membership = DISCOUNT_TO_ZOHO[String(s.discount_type)] ?? String(s.discount_type);
+      const current = await zoho.getRecord("Contacts", zohoId!).catch(() => null);
+      if (current) {
+        // A returning member keeps the Stage staff gave them.
+        if (!current.Stage) rec.Stage = "Signed Membership Agreement Form";
+        // Paid sign-ups went through Checkout, which always saves a card; subtenants don't pay here.
+        if (s.status === "paid") { if (current.Payment_Method !== "Added") rec.Payment_Method = "Added"; }
+        else if (!current.Payment_Method) rec.Payment_Method = "Not Added";
+      }
+      if (s.type === "maker-series" && s.course_id) {
+        const course = await db.get("courses", String(s.course_id)).catch(() => null);
+        const level = String(course?.level ?? "");
+        if (/^beginner$/i.test(level)) rec.Course = "Beginner";
+        else if (/^advanced$/i.test(level)) rec.Course = "Advanced";
+        if (s.course_name) rec.Maker_Series_Course_Name = String(s.course_name);
+      }
+    }
+    const file = async (path: unknown) => {
+      const f = await readStoredFile(String(path));
+      return { bytes: f.bytes, type: f.type, name: String(path).split("/").pop()!.replace(/^[0-9a-f-]{36}-/, "") };
+    };
+    const notes: string[] = [];
+    if (wantPhoto && !done.image) {
+      try { await zoho.uploadRecordImage("Contacts", zohoId!, await file(s.photo_path)); done.image = true; }
+      catch (e) { notes.push(`record image: ${(e as Error).message}`); }
+    }
+    if (wantPhoto && !done.photo) {
+      try { rec.Member_Photo = [{ File_Id__s: await zoho.uploadFile(await file(s.photo_path)) }]; done.photo = true; }
+      catch (e) { notes.push(`member photo: ${(e as Error).message}`); }
+    }
+    if (wantProof && !done.proof) {
+      try { rec.File_Upload = [{ File_Id__s: await zoho.uploadFile(await file(s.discount_proof_path)) }]; done.proof = true; }
+      catch (e) { notes.push(`discount proof: ${(e as Error).message}`); }
+    }
+    if (Object.keys(rec).length > 1) {
+      const [res] = await zoho.updateRecords("Contacts", [rec]);
+      if (res.ok) done.fields = true;
+      else {
+        // The files went up but the record didn't take them: upload again next time.
+        if (rec.Member_Photo) done.photo = false;
+        if (rec.File_Upload) done.proof = false;
+        notes.push(`record: ${res.code} ${res.message}`);
+      }
+    }
+    done.note = notes.join("; ").slice(0, 400) || undefined;
+    await setState(key, JSON.stringify(done));
+    if (notes.length) console.warn("[zoho-sync] sign-up details", signupId, done.note);
+    return done;
+  });
+}
+
 // ---------- catch-up ----------
 /**
  * Retry failed/pending pushes, then pull every Zoho record modified since the last run.
@@ -441,6 +537,18 @@ export async function catchUp(opts: { fullPull?: boolean; limit?: number } = {})
   }
   report.pushRetried = retried;
   report.pushStillFailing = retryFailed;
+
+  // Paid sign-ups whose details (agreement, photo, proof…) haven't all reached Zoho yet.
+  let details = 0;
+  try {
+    const paid = (await db.list("signups", { order: "created_at", ascending: false, limit: 200 })).filter((x) => ["paid", "complete"].includes(String(x.status)) && x.member_id);
+    for (const x of paid.slice(0, 50)) {
+      const st = JSON.parse((await getState(`signup-zoho:${x.id}`)) ?? "{}") as DetailsDone;
+      const complete = st.fields && (!x.photo_path || (st.image && st.photo)) && (!x.discount_proof_path || st.proof);
+      if (!complete && (await pushSignupDetails(String(x.id)))?.fields) details++;
+    }
+  } catch (e) { warnOnce(e); }
+  report.signupDetails = details;
 
   for (const table of SYNCED) {
     const mod = MODULE[table];

@@ -1,0 +1,10 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "schedules": {
+    "zoho-catch-up": {
+      "schedule": "*/15 * * * *",
+      "path": "/api/zoho/sync",
+      "requestMethod": "GET"
+    }
+  }
+}
