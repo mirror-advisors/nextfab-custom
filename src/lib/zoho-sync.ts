@@ -71,14 +71,25 @@ export const STATUS_FROM_ZOHO: Record<string, string> = {
   Cancelled: "Cancelled", Expired: "Cancelled", Ended: "Cancelled",
 };
 
-const LEAD_TYPE_TO_ZOHO: Record<string, string> = { "Group Membership": "Group", "Month-to-Month Membership": "Member" };
-const LEAD_TYPE_FROM_ZOHO = Object.fromEntries(Object.entries(LEAD_TYPE_TO_ZOHO).map(([a, z]) => [z, a]));
+// Zoho's picklists take any text and store it as sent; only the option's visible label selects
+// it (an internal value like "Group" is stored as a stray value). So the app sends labels, which
+// are production's: the app's lead types are those labels. Older names (the app's before, and
+// internal values earlier versions sent) are mapped on the way out and on the way in.
+const LEAD_TYPE_OLD: Record<string, string> = {
+  "Annual Contract Membership": "Annual Membership", "Discounted Annual Contract Membership": "Discounted Annual Membership",
+  Group: "Group Membership", Member: "Month-to-Month Membership",
+};
 
-// Lead sources Zoho already has; anything else stays app-only rather than adding junk values.
-const LEAD_SOURCES_ZOHO = new Set(["Space Inquiry Form", "Feedback Form", "Visited a Member", "Artisan Accelerator Application",
-  "Eventbrite", "Instagram", "Facebook", "Twitter", "Other Social Media", "Paid Search (Google Ads)", "Newsletter", "Chatbot",
-  "Google AdWords", "Phone Call", "Referral", "Gravity Form"]);
-const SOURCE_TO_ZOHO: Record<string, string> = { Newsletters: "Newsletter", "Member Referral": "Referral" };
+// Lead sources: Zoho's labels for the app's sources (the same in production and the sandbox).
+// A source Zoho has no label for ("Phone Call", "Membership Sign-Up Form") stays app-only.
+const LEAD_SOURCES_ZOHO = new Set(["Contact Us Form", "Space Inquiry Form", "Feedback Form", "Visited a Member", "Member Referral",
+  "Artisan Accelerator Application", "Event Registration", "Event Attendance", "Eventbrite", "Instagram", "Facebook", "X (Twitter)",
+  "Other Social Media", "Google", "Organic Search (Google/Bing SEO)", "Newsletters", "Chatbot", "Google AdWords"]);
+const SOURCE_TO_ZOHO: Record<string, string> = { Twitter: "X (Twitter)", "Paid Search (Google Ads)": "Google" };
+// Back to the app's names; also the internal values earlier versions sent.
+const SOURCE_FROM_ZOHO: Record<string, string> = {
+  "X (Twitter)": "Twitter", Google: "Paid Search (Google Ads)", Newsletter: "Newsletters", Referral: "Member Referral", "Gravity Form": "Contact Us Form",
+};
 const CONTACT_SOURCES_ZOHO = new Set(["Chat", "Facebook", "Google", "Meta", "Eventbrite", "Newsletters", "Chatbot", "Gravity Form", "Staff", "Member", "Google AdWords", "Twitter"]);
 
 const str = (v: unknown) => (v === null || v === undefined ? "" : String(v).trim());
@@ -137,8 +148,8 @@ const LEAD_FIELDS: FieldMap[] = [
   { app: "phone", zoho: "Phone" },
   { app: "dob", zoho: "Date_of_Birth", push: date },
   { app: "lead_status", zoho: "Lead_Status" },
-  { app: "lead_source", zoho: "Lead_Source", push: (v) => { const s = SOURCE_TO_ZOHO[str(v)] ?? str(v); return LEAD_SOURCES_ZOHO.has(s) ? s : ""; } },
-  { app: "lead_type", zoho: "Lead_Type", push: (v) => LEAD_TYPE_TO_ZOHO[str(v)] ?? str(v), pull: (v) => LEAD_TYPE_FROM_ZOHO[str(v)] ?? (str(v) || null) },
+  { app: "lead_source", zoho: "Lead_Source", push: (v) => { const s = SOURCE_TO_ZOHO[str(v)] ?? str(v); return LEAD_SOURCES_ZOHO.has(s) ? s : ""; }, pull: (v) => SOURCE_FROM_ZOHO[str(v)] ?? (str(v) || null) },
+  { app: "lead_type", zoho: "Lead_Type", push: (v) => LEAD_TYPE_OLD[str(v)] ?? str(v), pull: (v) => LEAD_TYPE_OLD[str(v)] ?? (str(v) || null) },
   { app: "lead_date", zoho: "Google_Ads", push: date },
   { app: "tour_date", zoho: "Tour_Date", push: date },
   { app: "ec_first_name", zoho: "Emergency_Contact_First_Name" },
@@ -156,7 +167,8 @@ const LEAD_FIELDS: FieldMap[] = [
 
 const GROUP_FIELDS: FieldMap[] = [
   { app: "name", zoho: "Account_Name" },
-  { app: "is_subtenant", zoho: "Account_Type", push: (v) => (v ? "Subtenant" : "Group"), pull: (v) => str(v) === "Subtenant" },
+  // Other groups keep the type staff gave them in Zoho (Space, Partnership, Other): "" isn't sent.
+  { app: "is_subtenant", zoho: "Account_Type", push: (v) => (v ? "Subtenant" : ""), pull: (v) => str(v) === "Subtenant" },
 ];
 
 const FIELDS: Record<SyncTable, FieldMap[]> = { members: MEMBER_FIELDS, leads: LEAD_FIELDS, groups: GROUP_FIELDS };

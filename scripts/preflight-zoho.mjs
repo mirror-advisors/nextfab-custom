@@ -65,7 +65,15 @@ const SENDS = {
   "Contacts.Stage": [...details.matchAll(/rec\.Stage = "([^"]+)"/g)].map((m) => m[1]),
   "Contacts.Payment_Method": [...details.matchAll(/rec\.Payment_Method = (?:[^;]*?)"([^"]+)"/g)].map((m) => m[1]).concat([...details.matchAll(/: "(Added|Not Added)"/g)].map((m) => m[1])),
   "Contacts.Course": [...details.matchAll(/rec\.Course = "([^"]+)"/g)].map((m) => m[1]),
-  "Accounts.Account_Type": ["Subtenant", "Group"],
+  // The app's lead types and sources (picklists.ts), mapped as the sync maps them. Sources Zoho
+  // doesn't know are left blank by the sync on purpose, so only those it would send are checked.
+  "Leads.Lead_Type": (() => {
+    const map = Object.fromEntries([...block("LEAD_TYPE_OLD").matchAll(/"([^"]+)":\s*"([^"]+)"/g)].map((m) => [m[1], m[2]]));
+    const types = [...(src("src/lib/picklists.ts").match(/LEAD_TYPES = \[([\s\S]*?)\]/)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    return types.map((t) => map[t] ?? t);
+  })(),
+  "Leads.Lead_Source": [...(sync.match(/LEAD_SOURCES_ZOHO = new Set\(\[([^\]]+)\]/)?.[1] ?? "").matchAll(/"([^"]+)"/g)].map((m) => m[1]),
+  "Accounts.Account_Type": [...block("GROUP_FIELDS").matchAll(/"([A-Za-z ]+)" :/g)].map((m) => m[1]).concat(["Subtenant"]),
   "Subscriptions.Status": values(subs.match(/const STATUS[^=]*=\s*({[\s\S]*?});/)?.[1] ?? ""),
 };
 for (const k of Object.keys(WRITES)) WRITES[k] = [...new Set(WRITES[k])];
@@ -75,8 +83,9 @@ for (const k of Object.keys(SENDS)) SENDS[k] = [...new Set(SENDS[k])];
 const target = await connect(arg("target", ".env.zoho-prod-readonly"));
 const ref = await connect(arg("reference", ".env.local"));
 const problems = [], notes = [];
-// The app sends the visible label (Zoho accepts it; checked in the sandbox), so both count.
-const opts = (f) => new Set((f?.pick_list_values ?? []).flatMap((v) => [v.display_value, v.actual_value]).filter(Boolean));
+// Zoho's picklists here take any text and store it as sent: only the visible label selects the
+// option. An internal value (actual_value) is stored as a stray value. Checked in the sandbox.
+const opts = (f) => new Set((f?.pick_list_values ?? []).map((v) => v.display_value).filter(Boolean));
 
 for (const [module, names] of Object.entries(WRITES)) {
   const [t, r] = [await target.fields(module), await ref.fields(module)];
