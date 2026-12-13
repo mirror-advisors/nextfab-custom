@@ -1,7 +1,7 @@
 export const LEAD_TYPES = [
   "Space", "Collaborator", "Group Membership", "Artisan Accelerator", "Resident", "Contractor", "Subtenant",
-  "Month-to-Month Membership", "Annual Contract Membership", "Six-Month Bundle Membership",
-  "Discounted Month-to-Month Membership", "Discounted Annual Contract Membership",
+  "Month-to-Month Membership", "Annual Membership", "Six-Month Bundle Membership",
+  "Discounted Month-to-Month Membership", "Discounted Annual Membership",
 ];
 
 export const LEAD_SOURCES = [

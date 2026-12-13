@@ -26,6 +26,6 @@ export const seed: Record<string, Record<string, unknown>[]> = {
   ],
   leads: [
     { first_name: "Jordan", last_name: "Rivera", email: "jordan.rivera@example.com", phone: "+1 215 555 0142", lead_status: "Tour Scheduled", lead_type: "Month-to-Month Membership", lead_source: "Instagram", lead_date: inDays(-3), tour_date: inDays(2), tour_guide: "Sam", lead_owner: "Member Services" },
-    { first_name: "Priya", last_name: "Shah", email: "priya.shah@example.com", phone: "+1 267 555 0199", lead_status: "Qualified", lead_type: "Annual Contract Membership", lead_source: "Member Referral", referred_by: "Alex Kim", lead_date: inDays(-12), lead_owner: "Member Services" },
+    { first_name: "Priya", last_name: "Shah", email: "priya.shah@example.com", phone: "+1 267 555 0199", lead_status: "Qualified", lead_type: "Annual Membership", lead_source: "Member Referral", referred_by: "Alex Kim", lead_date: inDays(-12), lead_owner: "Member Services" },
   ],
 };
