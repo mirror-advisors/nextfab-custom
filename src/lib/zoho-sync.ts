@@ -302,6 +302,16 @@ async function runAfter(fn: () => Promise<void>) {
  * MM3 is only for members from a paid app sign-up. Zoho's own flow makes the MM3 member when a
  * Contact is created, so older members already have one (or were left without on purpose).
  */
+/**
+ * A member who joined through the app needs an MM3 member and number once they're Active. That
+ * needs their Contact, so it runs after a push; never on the caller's time.
+ */
+async function queueMm3(table: SyncTable, row: Row, zohoId: string) {
+  if (table !== "members" || row.membership_status !== "Active" || row.mmid || !mm3Enabled()) return;
+  if (!(await joinedThroughApp(String(row.id)))) return;
+  runAfter(() => ensureMm3Member(row, zohoId).then(() => undefined));
+}
+
 async function joinedThroughApp(memberId: string) {
   const signups = await db.list("signups", { eq: { member_id: memberId } }).catch(() => []);
   return signups.some((s) => s.status === "paid" || s.status === "complete");
@@ -358,7 +368,12 @@ async function pushRowNow(table: SyncTable, rowId: string, only: string[] | null
     const link = await linkFor(table, rowId);
     const first = !link?.zoho_id;
     const rec = await toZoho(table, row, first ? null : only);
-    if (!first && Object.keys(rec).length <= 1) return { ok: true, zohoId: String(link!.zoho_id) }; // nothing Zoho cares about changed
+    if (!first && Object.keys(rec).length <= 1) {
+      // Nothing Zoho cares about changed, e.g. staff approving a group subtenant (status is
+      // Zoho's). MM3 may still be due.
+      await queueMm3(table, row, String(link!.zoho_id));
+      return { ok: true, zohoId: String(link!.zoho_id) };
+    }
     await saveLink(table, rowId, { zoho_id: link?.zoho_id ?? null, status: "pending" });
 
     let res: zoho.WriteResult;
@@ -369,12 +384,7 @@ async function pushRowNow(table: SyncTable, rowId: string, only: string[] | null
 
     if (res.ok) {
       await saveLink(table, rowId, { zoho_id: res.id, status: "ok" });
-      // A member who joined through the app needs an MM3 member and number. That needs their
-      // Contact, so it runs here, after this push; never on the caller's time.
-      if (table === "members" && row.membership_status === "Active" && !row.mmid && mm3Enabled() && (await joinedThroughApp(rowId))) {
-        const zohoId = res.id;
-        runAfter(() => ensureMm3Member(row, zohoId).then(() => undefined));
-      }
+      await queueMm3(table, row, res.id);
       return { ok: true, zohoId: res.id };
     }
     const error = `${res.code}: ${res.message}${res.details ? ` ${JSON.stringify(res.details)}` : ""}`.slice(0, 500);
