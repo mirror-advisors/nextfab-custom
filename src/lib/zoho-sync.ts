@@ -431,8 +431,13 @@ type DetailsDone = { fields?: boolean; image?: boolean; photo?: boolean; proof?:
  * What the old Zoho form put on the Contact and the member sync doesn't carry: the agreement
  * (link to the signed copy, and when), the discount type, the Maker Series course, the member
  * photo (Member_Photo, which MM3's badge uses, and the record's own picture) and the discount
- * proof. Runs once a sign-up is paid; each part is recorded in zoho_state, so the catch-up only
- * retries what's missing (e.g. files, until the token has the ZohoCRM.Files.CREATE scope).
+ * proof. Also the Stage the old form started every new member at ("Signed Membership Agreement
+ * Form") and Payment_Method. Runs once a sign-up is paid; each part is recorded in zoho_state, so
+ * the catch-up only retries what's missing (e.g. files, until the token has the Files scope).
+ *
+ * This update follows ZOHO_TRIGGERS like the member sync. With "workflow" there, setting the
+ * Stage is what runs Zoho's "Send Welcome Email" rule (it fires when a member is edited to meet
+ * its condition, so once). Empty ZOHO_TRIGGERS: no Zoho rules run, as before.
  *
  * Deliberately not written: Membership, Discounted_Membership and the add-on Yes/No fields.
  * Zoho's "Stripe Subscription Creation - Live" function bills whatever it finds in those.
@@ -459,6 +464,14 @@ export async function pushSignupDetails(signupId: string): Promise<DetailsDone |
       if (link.startsWith("https://")) rec.Agreement_Link = link;
       if (s.signed_at) rec.Agreement_Signed_At = zohoDateTime(s.signed_at);
       if (s.plan === "discounted" && s.discount_type) rec.Apply_for_discounted_membership = DISCOUNT_TO_ZOHO[String(s.discount_type)] ?? String(s.discount_type);
+      const current = await zoho.getRecord("Contacts", zohoId!).catch(() => null);
+      if (current) {
+        // A returning member keeps the Stage staff gave them.
+        if (!current.Stage) rec.Stage = "Signed Membership Agreement Form";
+        // Paid sign-ups went through Checkout, which always saves a card; subtenants don't pay here.
+        if (s.status === "paid") { if (current.Payment_Method !== "Added") rec.Payment_Method = "Added"; }
+        else if (!current.Payment_Method) rec.Payment_Method = "Not Added";
+      }
       if (s.type === "maker-series" && s.course_id) {
         const course = await db.get("courses", String(s.course_id)).catch(() => null);
         const level = String(course?.level ?? "");
@@ -485,7 +498,7 @@ export async function pushSignupDetails(signupId: string): Promise<DetailsDone |
       catch (e) { notes.push(`discount proof: ${(e as Error).message}`); }
     }
     if (Object.keys(rec).length > 1) {
-      const [res] = await zoho.updateRecords("Contacts", [rec], { trigger: [] });
+      const [res] = await zoho.updateRecords("Contacts", [rec]);
       if (res.ok) done.fields = true;
       else {
         // The files went up but the record didn't take them: upload again next time.
