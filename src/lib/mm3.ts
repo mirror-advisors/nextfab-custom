@@ -96,7 +96,9 @@ export async function ensureMm3Member(member: Row, zohoId: string): Promise<Mm3R
     }
 
     const testing = mm3Testing();
-    const r = await bridge("/new-mm3-member", { method: "POST", body: { zoho_id: zohoId, member_number: pkid, ...(testing && { testing: true }) } });
+    // As text, like NextFab's Zoho function (it passes the bridge's plain-text reply straight
+    // back) and Matt's example; a number got HTTP 500 "New member failed" in production.
+    const r = await bridge("/new-mm3-member", { method: "POST", body: { zoho_id: zohoId, member_number: String(pkid), ...(testing && { testing: true }) } });
     const text = await r.text();
     // MM3 answers 409 when a member with exactly this name and email already exists.
     if (r.status === 409) return { ok: false, error: `MM3 already has a member with this name and email (409). Link them by hand. ${text.slice(0, 200)}` };
