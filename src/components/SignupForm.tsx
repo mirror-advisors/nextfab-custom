@@ -13,7 +13,7 @@ import SignaturePad from "./SignaturePad";
 import GroupPicker, { type GroupOption } from "./GroupPicker";
 import Select from "./Select";
 import { SIGN_STATEMENT, TERMS } from "@/lib/terms";
-import { openInTopWindow, scrollToElement, scrollToTop } from "@/lib/embed-client";
+import { onParentViewport, openInTopWindow, scrollToElement, scrollToTop } from "@/lib/embed-client";
 
 type Course = { id: string; name: string; level: string; start_date: string; price: number };
 
@@ -32,6 +32,22 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
 }) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
+  const asideRef = useRef<HTMLElement>(null);
+
+  // Embedded on a wide screen, the frame is as tall as the form, so CSS sticky can't keep the
+  // summary (and its Continue button) in view. Follow the parent page's scroll instead.
+  useEffect(() => {
+    if (!embed) return;
+    return onParentViewport(({ top, offset }) => {
+      const aside = asideRef.current, form = formRef.current;
+      if (!aside || !form) return;
+      if (window.innerWidth < 1024) { aside.style.transform = ""; return; }
+      const formTop = form.getBoundingClientRect().top + window.scrollY;
+      const room = form.offsetHeight - aside.offsetHeight;
+      const y = Math.max(0, Math.min(room, top + offset + 16 - formTop));
+      aside.style.transform = y ? `translateY(${Math.round(y)}px)` : "";
+    });
+  }, [embed]);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [submitting, setSubmitting] = useState(false);
   // Embedded only: if the browser won't let the iframe open Stripe itself, the member clicks this.
@@ -390,7 +406,7 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
       </div>
 
       {/* Order summary */}
-      <aside className="lg:sticky lg:top-6 lg:self-start">
+      <aside ref={asideRef} className={embed ? "lg:self-start" : "lg:sticky lg:top-6 lg:self-start"}>
         <div className="bg-nf-navy p-6 text-white shadow-lg">
           <p className="text-xs uppercase tracking-widest text-nf-ice">{SIGNUP_TYPES[type]} sign-up</p>
           <h3 className="mt-1 text-2xl font-medium">Summary</h3>

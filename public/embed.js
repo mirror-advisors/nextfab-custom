@@ -87,7 +87,22 @@
     el.appendChild(frame);
 
     var offset = parseInt(el.getAttribute("data-scroll-offset") || "100", 10) || 0;
-    var hello = function () { if (frame.contentWindow) frame.contentWindow.postMessage({ type: "nf:hello" }, APP); };
+    // Tells the form which part of it is on screen, so its order summary can stay in view
+    // (CSS sticky can't work inside a frame that is as tall as the form).
+    var sendView = function () {
+      if (!frame.contentWindow) return;
+      var r = frame.getBoundingClientRect();
+      frame.contentWindow.postMessage({ type: "nf:viewport", top: -r.top, height: window.innerHeight, offset: offset }, APP);
+    };
+    var queued = false;
+    var onView = function () {
+      if (queued) return;
+      queued = true;
+      (window.requestAnimationFrame || setTimeout)(function () { queued = false; sendView(); });
+    };
+    window.addEventListener("scroll", onView, { passive: true });
+    window.addEventListener("resize", onView);
+    var hello = function () { if (frame.contentWindow) frame.contentWindow.postMessage({ type: "nf:hello" }, APP); sendView(); };
     frame.addEventListener("load", hello);
 
     window.addEventListener("message", function (e) {
@@ -96,6 +111,7 @@
       if (d.type === "nf:ready") hello();
       else if (d.type === "nf:height" && d.height > 0) {
         frame.style.height = Math.ceil(d.height) + "px";
+        onView();
       } else if (d.type === "nf:scroll") {
         var top = frame.getBoundingClientRect().top + window.pageYOffset + (Number(d.top) || 0) - offset;
         window.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
