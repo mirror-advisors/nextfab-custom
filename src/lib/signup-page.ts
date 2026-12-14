@@ -15,6 +15,11 @@ const RESUME_FIELDS = [
   "addon_credits", "addon_adobe", "addon_shipping", "addon_access24",
 ];
 
+// nextfab.com's /join page builds its "Sign Up Now" link from the chosen plan and add-ons:
+// ?term=Month-to-month|Annual-Contract|Six-Month-Payment&credit_add=..&adobe_add=..&shipping_add=..&24access_add=..
+const TERM_TO_PLAN: Record<string, string> = { "month-to-month": "month_to_month", "annual-contract": "annual", "six-month-payment": "six_month" };
+const JOIN_PAGE_ADDONS: Record<string, string> = { credit_add: "credits", adobe_add: "adobe", shipping_add: "shipping", "24access_add": "access24" };
+
 export async function loadSignupPage(sp: Record<string, string | undefined>) {
   const [all, courses] = await Promise.all([sortedGroups(), openCourses()]);
   // The group picker lists every group by name and Group ID (NextFab's choice), nothing else.
@@ -32,8 +37,10 @@ export async function loadSignupPage(sp: Record<string, string | undefined>) {
     initial.hasPhoto = String(Boolean(resumed.photo_path));
     initial.hasProof = String(Boolean(resumed.discount_proof_path));
   } else {
-    if (sp.plan && Object.hasOwn(PLANS, sp.plan)) initial.plan = sp.plan;
-    if (sp.addon && Object.hasOwn(ADDONS, sp.addon)) initial[`addon_${sp.addon}`] = "true";
+    const plan = sp.plan ?? TERM_TO_PLAN[(sp.term ?? "").trim().toLowerCase()];
+    if (plan && Object.hasOwn(PLANS, plan)) initial.plan = plan;
+    const addons = [sp.addon, ...(sp.addons ?? "").split(","), ...Object.keys(JOIN_PAGE_ADDONS).filter((k) => sp[k]).map((k) => JOIN_PAGE_ADDONS[k])];
+    for (const a of addons) { const id = (a ?? "").trim(); if (id && Object.hasOwn(ADDONS, id)) initial[`addon_${id}`] = "true"; }
     if (sp.course) initial.course_id = sp.course;
     if (sp.group) initial.group_id = sp.group;
   }
