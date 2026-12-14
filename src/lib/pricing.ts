@@ -58,7 +58,7 @@ export const ADDONS: Record<AddonId, { label: string; price: number; details: st
   access24: {
     label: "24-Hour Access",
     price: 49,
-    details: "Apply for 24/7 access to NextFab spaces and tools. Requirements: 3+ months membership, tool proficiency, extra safety training, and a Certificate of General Liability Insurance. Not billed until approved.",
+    details: "Apply for 24/7 access to NextFab spaces and tools. Requirements: 2+ months of membership, tool proficiency, additional safety training, and a Certificate of General Liability Insurance. Not billed until approved.",
     billedNow: false,
   },
 };

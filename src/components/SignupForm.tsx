@@ -210,7 +210,7 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
                     if (id === "six_month") setAddons((a) => ({ ...a, credits: false }));
                   }} />
                   <span className="block font-medium">{PLANS[id].label}</span>
-                  <span className="text-sm text-gray-600">{id === "discounted" ? "$129 or $116 / month with proof of eligibility" : `${money(PLANS[id].price)} / ${PLANS[id].per}`}</span>
+                  <span className="text-sm text-gray-600">{id === "discounted" ? "Starting at $116 / month. Proof of eligibility required" : `${money(PLANS[id].price)} / ${PLANS[id].per}`}</span>
                   {PLANS[id].note && <span className="mt-1 block text-xs text-gray-500">{PLANS[id].note}</span>}
                 </label>
               ))}
@@ -328,7 +328,7 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
                 onChange={(iso) => setErr("dob", iso && ageOn(iso) < 18 ? MSG.underage : undefined)} />
             </Field>
             <Field label="Member ID photo" name="photo" required error={errors.photo}
-              hint={initial.hasPhoto === "true" ? "Photo already on file — upload only to replace it." : "Cropped face photo, shoulders up, not a driver's license. PNG, JPG, GIF or PDF. Large phone photos are shrunk for you."}>
+              hint={initial.hasPhoto === "true" ? "Photo already on file — upload only to replace it." : "Please upload a photo of your face, from the shoulders up. DO NOT UPLOAD YOUR DRIVER'S LICENSE. Supported formats: PNG, JPG, GIF, or PDF."}>
               <input id="photo" name="photo" type="file" accept=".png,.jpg,.jpeg,.gif,.pdf" className="nf-input" onChange={onFile("photo")} aria-invalid={!!errors.photo} />
             </Field>
           </div>
