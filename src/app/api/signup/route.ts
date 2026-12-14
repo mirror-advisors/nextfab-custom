@@ -74,7 +74,7 @@ export async function POST(req: Request) {
   let group: Row | null = null, course: Row | null = null;
   if (type === "group" && f.group_id) {
     group = isUuid(f.group_id) ? await db.get("groups", f.group_id) : await findGroupByCode(f.group_id);
-    if (!group) errors.group_id = "We don't recognise that Group ID. Check with your group, or enter 0000.";
+    if (!group) errors.group_id = "We don't recognise that Group ID. Select your group from the list, or enter 0000.";
   }
   if (type === "maker-series" && f.course_id) {
     course = isUuid(f.course_id) ? await db.get("courses", f.course_id) : null;

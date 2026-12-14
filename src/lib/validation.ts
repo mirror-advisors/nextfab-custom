@@ -75,7 +75,7 @@ export function validateSignup(type: SignupType, f: SignupFields, files: { photo
       } else if (f.discount_type && !files.proof) e.discount_proof = "Upload proof of eligibility";
     }
   }
-  if (type === "group" && !f.group_id) e.group_id = "Enter your Group ID number (0000 if you don't know it)";
+  if (type === "group" && !f.group_id) e.group_id = "Select your group (or enter 0000 if you don't know your Group ID number)";
   if (type === "maker-series" && !f.course_id) e.course_id = "Please select a Maker Series course";
 
   req("first_name", "First name");

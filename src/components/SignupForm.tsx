@@ -10,6 +10,7 @@ import { MSG, ageOn, checkFile, validateSignup, type FieldErrors } from "@/lib/v
 import { DateSelect, Field, PhoneInput } from "./fields";
 import { shrinkImage } from "@/lib/shrink-image";
 import SignaturePad from "./SignaturePad";
+import GroupPicker, { type GroupOption } from "./GroupPicker";
 import { SIGN_STATEMENT, TERMS } from "@/lib/terms";
 import { openInTopWindow, scrollToElement, scrollToTop } from "@/lib/embed-client";
 
@@ -25,8 +26,8 @@ export type EmbedOptions = {
   links: { junior: string; contact: string };
 };
 
-export default function SignupForm({ type, courses, initial = {}, resume, embed }: {
-  type: SignupType; courses: Course[]; initial?: SignupInitial; resume?: string; embed?: EmbedOptions;
+export default function SignupForm({ type, groups, courses, initial = {}, resume, embed }: {
+  type: SignupType; groups: GroupOption[]; courses: Course[]; initial?: SignupInitial; resume?: string; embed?: EmbedOptions;
 }) {
   const router = useRouter();
   const formRef = useRef<HTMLFormElement>(null);
@@ -270,12 +271,12 @@ export default function SignupForm({ type, courses, initial = {}, resume, embed 
         )}
 
         {type === "group" && (
-          <Section n={1} title="Your group">
-            <Field label="Group ID number" name="group_id" required error={errors.group_id}>
-              <input id="group_id" name="group_id" className="nf-input max-w-[12rem]" value={groupId} autoComplete="off" maxLength={20} aria-invalid={!!errors.group_id} aria-describedby="group_id_hint" onChange={(e) => { setGroupId(e.target.value); setErr("group_id"); }} />
+          <Section n={1} title="Select Your Group">
+            <Field label="Group" name="group_id" required error={errors.group_id}>
+              <GroupPicker id="group_id" name="group_id" groups={groups} value={groupId} invalid={!!errors.group_id} describedBy="group_id_hint"
+                onChange={(code) => { setGroupId(code); if (code) setErr("group_id"); }} />
             </Field>
-            <p id="group_id_hint" className="mt-2 text-sm text-[#5b6b73]">Please enter 0000 if you don&apos;t know your Group ID number. Member Services will add you to your group.</p>
-            <p className="mt-4 bg-nf-mist p-4 text-sm leading-6">Group members aren&apos;t charged here — your organization&apos;s terms cover your membership. Adult members with any level of membership can add a junior member aged 10 to 17. <Link href={embed ? embed.links.junior : "/join/junior"} target={embed ? "_top" : undefined} className="text-nf-blue underline">Learn more about junior memberships</Link>.</p>
+            <p id="group_id_hint" className="mt-2 text-sm text-[#5b6b73]">Please enter 0000 if you don&apos;t know your Group ID number.</p>
           </Section>
         )}
 
@@ -384,6 +385,9 @@ export default function SignupForm({ type, courses, initial = {}, resume, embed 
             <SignaturePad onChange={setSignature} invalid={!!errors.signature} />
             {errors.signature && <p className="nf-err">{errors.signature}</p>}
           </div>
+          {type === "group" && (
+            <p className="mt-6 bg-nf-mist p-4 text-sm leading-6">Group members are not billed directly; your membership is covered under your organization&apos;s agreement. Adult members can add junior members (ages 10 - 17) at any time. <Link href={embed ? embed.links.junior : "/join/junior"} target={embed ? "_top" : undefined} className="text-nf-blue underline">Learn more about junior memberships here</Link>.</p>
+          )}
         </Section>
       </div>
 
@@ -393,7 +397,7 @@ export default function SignupForm({ type, courses, initial = {}, resume, embed 
           <p className="text-xs uppercase tracking-widest text-nf-ice">{SIGNUP_TYPES[type]} sign-up</p>
           <h3 className="mt-1 text-2xl font-medium">Summary</h3>
           <ul className="mt-5 space-y-2 text-sm">
-            {quote.lines.length === 0 && <li className="text-white/50">{type === "group" ? "Enter your Group ID" : type === "maker-series" ? "Select a course" : plan === "discounted" ? "Choose your discounted plan" : "Select a plan"} to see your total.</li>}
+            {quote.lines.length === 0 && <li className="text-white/50">{type === "group" ? "Select your group" : type === "maker-series" ? "Select a course" : plan === "discounted" ? "Choose your discounted plan" : "Select a plan"} to see your total.</li>}
             {quote.lines.map((l) => (
               <li key={l.label} className="flex justify-between gap-3"><span className="text-white/80">{l.label}</span><span>{money(l.amount)}{l.monthly ? " / mo" : ""}</span></li>
             ))}
