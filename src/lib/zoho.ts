@@ -258,6 +258,30 @@ export async function updateRecords(module: string, records: (ZohoRecord & { id:
   return out;
 }
 
+/** A record's related list (e.g. a Lead's "Lead_Status_History"). */
+export async function getRelated(module: string, id: string, related: string, fields: string[]): Promise<ZohoRecord[]> {
+  if (!/^\d+$/.test(id)) throw new ZohoError(`Not a Zoho record ID: ${id}`);
+  const res = await zohoFetch<{ data?: ZohoRecord[] }>(`/${module}/${id}/${related}`, { query: { fields: fields.join(",") } });
+  return res?.data ?? [];
+}
+
+/**
+ * Convert a Lead into an existing Contact, as NextFab's own "Lead conversion" function does
+ * (no Account or Deal is named). overwrite=false keeps the Contact's values; Zoho only fills
+ * the Contact's empty fields from the Lead.
+ */
+export async function convertLeadInto(leadId: string, contactId: string, overwrite = false): Promise<{ ok: true } | { ok: false; message: string }> {
+  if (!/^\d+$/.test(leadId) || !/^\d+$/.test(contactId)) throw new ZohoError("convertLeadInto needs Zoho record IDs");
+  await assertWritable();
+  const res = await zohoFetch<{ data?: (ZohoBody & { Contacts?: unknown })[] }>(`/Leads/${leadId}/actions/convert`, {
+    method: "POST",
+    body: { data: [{ overwrite, notify_lead_owner: false, notify_new_entity_owner: false, Contacts: { id: contactId } }] },
+  });
+  const r = res?.data?.[0];
+  if (r && (r.status === "success" || r.Contacts)) return { ok: true };
+  return { ok: false, message: `${r?.code ?? "NO_RESPONSE"}: ${r?.message ?? "no result from Zoho"}` };
+}
+
 export async function getRecord(module: string, id: string): Promise<ZohoRecord | null> {
   if (!/^\d+$/.test(id)) throw new ZohoError(`Not a Zoho record ID: ${id}`);
   const res = await zohoFetch<{ data?: ZohoRecord[] }>(`/${module}/${id}`);
