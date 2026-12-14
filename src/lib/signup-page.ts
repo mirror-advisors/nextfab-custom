@@ -1,7 +1,7 @@
 import "server-only";
 import type { SignupInitial } from "@/components/SignupForm";
 import { ADDONS, PLANS, parseSignupType } from "@/lib/pricing";
-import { openCourses } from "@/lib/courses";
+import { openCourses, sortedGroups } from "@/lib/courses";
 import { db } from "@/lib/store";
 
 // Shared by the full sign-up page (/join/membership-sign-up) and the embeddable one
@@ -16,7 +16,9 @@ const RESUME_FIELDS = [
 ];
 
 export async function loadSignupPage(sp: Record<string, string | undefined>) {
-  const courses = await openCourses();
+  const [all, courses] = await Promise.all([sortedGroups(), openCourses()]);
+  // The group picker lists every group by name and Group ID (NextFab's choice), nothing else.
+  const groups = all.filter((g) => g.code).map((g) => ({ code: g.code, name: g.name }));
 
   // Resume via an unguessable token (Zoho used the raw record ID in the URL).
   const resumed = sp.resume ? await db.findOne("signups", { resume_token: sp.resume }) : null;
@@ -42,7 +44,7 @@ export async function loadSignupPage(sp: Record<string, string | undefined>) {
   }
 
   return {
-    type, courses, initial,
+    type, groups, courses, initial,
     alreadyPaid: done,
     resume: resumed ? sp.resume : undefined,
   };

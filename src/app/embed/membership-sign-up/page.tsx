@@ -11,7 +11,7 @@ export const metadata = { title: "NextFab | Membership Agreement" };
 // plus `return`: the WordPress page it sits on, where Stripe's "back" link returns to.
 export default async function EmbedSignupPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
-  const { type, courses, initial, alreadyPaid, resume } = await loadSignupPage(sp);
+  const { type, groups, courses, initial, alreadyPaid, resume } = await loadSignupPage(sp);
   const links = { junior: mainUrl("junior"), contact: mainUrl("contact") };
 
   return (
@@ -21,7 +21,7 @@ export default async function EmbedSignupPage({ searchParams }: { searchParams: 
           <p className="bg-white p-8 text-center shadow-sm">This sign-up is already complete. Welcome to NextFab!</p>
         ) : (
           <SignupForm
-            type={type} courses={courses} initial={initial} resume={resume}
+            type={type} groups={groups} courses={courses} initial={initial} resume={resume}
             embed={{ returnUrl: safeEmbedReturn(sp.return), links }}
           />
         )}

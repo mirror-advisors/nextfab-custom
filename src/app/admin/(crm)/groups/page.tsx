@@ -29,7 +29,7 @@ export default async function Groups({ searchParams }: { searchParams: Promise<{
 
   return (
     <>
-      <PageHead title="Groups" sub="Formerly CRM Accounts. Members join by typing the Group ID number on the group sign-up form; 0000 puts them in Unassigned." />
+      <PageHead title="Groups" sub="Formerly CRM Accounts. Every group appears in the searchable list on the group sign-up form (name and Group ID); 0000 puts members in Unassigned." />
       <form action={create} className="mb-6 grid gap-3 rounded-lg border border-gray-200 bg-white p-4 sm:grid-cols-[2fr_1fr_100px_auto_auto]">
         <input name="name" aria-label="Group name" placeholder="Group name" className="nf-input !py-1.5 text-sm" />
         <input name="group_code" aria-label="Group ID" placeholder="Group ID (Zoho assigns)" className="nf-input !py-1.5 text-sm" />
