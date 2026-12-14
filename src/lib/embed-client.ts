@@ -4,6 +4,10 @@
 //   nf:height → parent sets the iframe height, so the form never scrolls inside a box
 //   nf:scroll → parent scrolls its own page to a spot in the form (errors, top of form)
 //   nf:navigate → parent leaves for Stripe Checkout (Stripe refuses to load in a frame)
+// and sends, unasked:
+//   nf:viewport → where the screen top is in the frame (top; negative while the frame starts
+//                 lower down), screen height, and the page's sticky
+//                 header height (offset), on every scroll and resize
 //
 // Messages go to targetOrigin "*": the /embed pages send `frame-ancestors`, so only an
 // allowed NextFab site can be the parent, and nothing sent here is private (the Checkout
@@ -11,6 +15,17 @@
 
 let parentListening = false;
 const waiters = new Set<(type: string) => void>();
+
+export type ParentViewport = { top: number; height: number; offset: number };
+const viewportListeners = new Set<(v: ParentViewport) => void>();
+let lastViewport: ParentViewport | null = null;
+
+/** Calls `cb` whenever the parent page scrolls (embedded only). Returns an unsubscribe. */
+export function onParentViewport(cb: (v: ParentViewport) => void): () => void {
+  viewportListeners.add(cb);
+  if (lastViewport) cb(lastViewport);
+  return () => { viewportListeners.delete(cb); };
+}
 
 export function inFrame(): boolean {
   if (typeof window === "undefined") return false;
@@ -39,6 +54,11 @@ export function startEmbedBridge(root: HTMLElement): () => void {
       document.documentElement.style.overflow = "hidden";
       last = 0;
       report();
+    }
+    if (type === "nf:viewport") {
+      const d = e.data as Record<string, unknown>;
+      lastViewport = { top: Number(d.top) || 0, height: Number(d.height) || 0, offset: Number(d.offset) || 0 };
+      for (const l of viewportListeners) l(lastViewport);
     }
     for (const w of waiters) w(type);
   };
