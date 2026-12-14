@@ -6,6 +6,7 @@ import { runIntegration, lookupCoupon, confirmCheckout, UserFacingError } from "
 import { rateLimit, clientIp } from "@/lib/rate-limit";
 import { safeEmbedReturn } from "@/lib/embed-origins";
 import { TERMS_VERSION } from "@/lib/terms";
+import { findGroupByCode } from "@/lib/courses";
 
 const isUuid = (v: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 async function realFile(f: File | null) {
@@ -72,8 +73,8 @@ export async function POST(req: Request) {
   // Server-side lookups — the browser can't fake a price, group or course.
   let group: Row | null = null, course: Row | null = null;
   if (type === "group" && f.group_id) {
-    group = isUuid(f.group_id) ? await db.get("groups", f.group_id) : null;
-    if (!group) errors.group_id = "Unknown Group ID";
+    group = isUuid(f.group_id) ? await db.get("groups", f.group_id) : await findGroupByCode(f.group_id);
+    if (!group) errors.group_id = "We don't recognise that Group ID. Check with your group, or enter 0000.";
   }
   if (type === "maker-series" && f.course_id) {
     course = isUuid(f.course_id) ? await db.get("courses", f.course_id) : null;

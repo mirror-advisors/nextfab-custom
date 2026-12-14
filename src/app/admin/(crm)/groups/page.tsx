@@ -15,8 +15,9 @@ export default async function Groups({ searchParams }: { searchParams: Promise<{
     "use server";
     await requireStaff("edit_members");
     const name = String(fd.get("name") ?? "").trim();
-    const code = String(fd.get("group_code") ?? "").trim().toUpperCase();
-    if (!name || !code) redirect("/admin/groups?e=Name+and+Group+ID+are+required");
+    // Zoho gives every group its Group ID number once the group reaches Zoho; until then a stand-in.
+    const code = String(fd.get("group_code") ?? "").trim().toUpperCase() || `NEW-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
+    if (!name) redirect("/admin/groups?e=Group+name+is+required");
     if (await db.findOne("groups", { group_code: code })) redirect("/admin/groups?e=That+Group+ID+is+taken");
     try {
       await db.insert("groups", { name, group_code: code, is_subtenant: fd.get("is_subtenant") === "on", seats: Number(fd.get("seats") || 0) || null });
@@ -28,10 +29,10 @@ export default async function Groups({ searchParams }: { searchParams: Promise<{
 
   return (
     <>
-      <PageHead title="Groups" sub="Formerly CRM Accounts. Feeds the Group ID dropdown on the group sign-up link (sorted A–Z)." />
+      <PageHead title="Groups" sub="Formerly CRM Accounts. Members join by typing the Group ID number on the group sign-up form; 0000 puts them in Unassigned." />
       <form action={create} className="mb-6 grid gap-3 rounded-lg border border-gray-200 bg-white p-4 sm:grid-cols-[2fr_1fr_100px_auto_auto]">
         <input name="name" aria-label="Group name" placeholder="Group name" className="nf-input !py-1.5 text-sm" />
-        <input name="group_code" aria-label="Group ID" placeholder="Group ID" className="nf-input !py-1.5 text-sm" />
+        <input name="group_code" aria-label="Group ID" placeholder="Group ID (Zoho assigns)" className="nf-input !py-1.5 text-sm" />
         <input name="seats" aria-label="Seats" type="number" min="0" placeholder="Seats" className="nf-input !py-1.5 text-sm" />
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="is_subtenant" /> Subtenant</label>
         <button className="nf-btn text-sm">Add group</button>

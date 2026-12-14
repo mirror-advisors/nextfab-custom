@@ -1,7 +1,7 @@
 import "server-only";
 import type { SignupInitial } from "@/components/SignupForm";
 import { ADDONS, PLANS, parseSignupType } from "@/lib/pricing";
-import { openCourses, sortedGroups } from "@/lib/courses";
+import { openCourses } from "@/lib/courses";
 import { db } from "@/lib/store";
 
 // Shared by the full sign-up page (/join/membership-sign-up) and the embeddable one
@@ -16,7 +16,7 @@ const RESUME_FIELDS = [
 ];
 
 export async function loadSignupPage(sp: Record<string, string | undefined>) {
-  const [groups, courses] = await Promise.all([sortedGroups(), openCourses()]);
+  const courses = await openCourses();
 
   // Resume via an unguessable token (Zoho used the raw record ID in the URL).
   const resumed = sp.resume ? await db.findOne("signups", { resume_token: sp.resume }) : null;
@@ -35,9 +35,14 @@ export async function loadSignupPage(sp: Record<string, string | undefined>) {
     if (sp.course) initial.course_id = sp.course;
     if (sp.group) initial.group_id = sp.group;
   }
+  // The form asks for the Group ID number; invite links and saved sign-ups carry the group's record ID.
+  if (initial.group_id && /^[0-9a-f-]{36}$/i.test(initial.group_id)) {
+    const g = await db.get("groups", initial.group_id).catch(() => null);
+    initial.group_id = g ? String(g.group_code ?? "") : "";
+  }
 
   return {
-    type, groups, courses, initial,
+    type, courses, initial,
     alreadyPaid: done,
     resume: resumed ? sp.resume : undefined,
   };

@@ -169,6 +169,8 @@ const GROUP_FIELDS: FieldMap[] = [
   { app: "name", zoho: "Account_Name" },
   // Other groups keep the type staff gave them in Zoho (Space, Partnership, Other): "" isn't sent.
   { app: "is_subtenant", zoho: "Account_Type", push: (v) => (v ? "Subtenant" : ""), pull: (v) => str(v) === "Subtenant" },
+  // Zoho numbers groups itself (autonumber, "0000" = Unassigned). Members type this number on the form.
+  { app: "group_code", zoho: "Group_Id", pullOnly: true, pull: (v) => str(v) || undefined },
 ];
 
 const FIELDS: Record<SyncTable, FieldMap[]> = { members: MEMBER_FIELDS, leads: LEAD_FIELDS, groups: GROUP_FIELDS };
@@ -233,7 +235,7 @@ export async function fromZoho(table: SyncTable, rec: zoho.ZohoRecord, resolve: 
 export const SELECT: Record<SyncTable, string[]> = {
   members: [...new Set([...MEMBER_FIELDS.filter((f) => !f.pushOnly).map((f) => f.zoho), "Account_Name", "Membership_Status", "App_Record_ID", "Modified_Time"])],
   leads: [...new Set([...LEAD_FIELDS.map((f) => f.zoho), "App_Record_ID", "Modified_Time"])],
-  groups: ["Account_Name", "Account_Type", "Billing_Contact", "App_Record_ID", "Modified_Time"],
+  groups: ["Account_Name", "Account_Type", "Group_Id", "Billing_Contact", "App_Record_ID", "Modified_Time"],
 };
 
 /** `wanted` minus fields this org doesn't have (COQL rejects unknown columns). Cached per module. */
@@ -396,6 +398,7 @@ async function pushRowNow(table: SyncTable, rowId: string, only: string[] | null
 
     if (res.ok) {
       await saveLink(table, rowId, { zoho_id: res.id, status: "ok" });
+      if (first && table === "groups") await adoptGroupId(rowId, res.id);
       await queueMm3(table, row, res.id);
       return { ok: true, zohoId: res.id };
     }
@@ -407,6 +410,15 @@ async function pushRowNow(table: SyncTable, rowId: string, only: string[] | null
     await saveLink(table, rowId, { status: "error", error });
     return { ok: false, error };
   }
+}
+
+/** A group made in the app takes the Group ID Zoho gave it, so the number members type matches Zoho. */
+async function adoptGroupId(rowId: string, zohoId: string) {
+  const rec = await zoho.getRecord("Accounts", zohoId).catch(() => null);
+  const code = str(rec?.Group_Id);
+  if (!code) return;
+  const clash = await db.findOne("groups", { group_code: code });
+  if (!clash) await db.rawUpdate("groups", rowId, { group_code: code });
 }
 
 // ---------- pull: Zoho → app ----------
@@ -430,7 +442,7 @@ export async function pullRecord(module: string, recOrId: zoho.ZohoRecord | stri
     const changed = Object.fromEntries(Object.entries(data).filter(([k, v]) => (row![k] ?? null) !== (v ?? null)));
     if (Object.keys(changed).length) { row = await db.rawUpdate(table as Table, row.id, changed); action = "update"; }
   } else {
-    if (table === "groups") data.group_code = `Z${zohoId.slice(-6)}`; // invite code for groups created in Zoho
+    if (table === "groups" && !data.group_code) data.group_code = `Z${zohoId.slice(-6)}`; // no Group ID in Zoho: a code of our own
     if (table !== "groups" && !data.first_name) data.first_name = "(no name)";
     // Status is app-managed after this; Zoho's (derived from Subscriptions) only seeds new rows.
     if (table === "members") data.membership_status = STATUS_FROM_ZOHO[String(rec.Membership_Status ?? "")] ?? "Inactive";
