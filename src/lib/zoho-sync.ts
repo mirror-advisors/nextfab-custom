@@ -13,6 +13,7 @@
 import "server-only";
 import { db, DuplicateError, normEmail, readStoredFile, type Row, type Table } from "./store";
 import { agreementUrl } from "./agreement-link";
+import { agreementFileName, agreementPdf } from "./agreement-pdf";
 import * as zoho from "./zoho";
 import { ensureMm3Member, mm3Enabled } from "./mm3";
 
@@ -465,8 +466,9 @@ const DISCOUNT_TO_ZOHO: Record<string, string> = {
   Student: "Student or Recent Graduate", Military: "Military or Veteran", Educator: "Educator", Senior: "Senior", "First Responder": "First Responder", Artisan: "Artisan",
 };
 const zohoDateTime = (iso: unknown) => (iso ? new Date(String(iso)).toISOString().replace(/\.\d{3}Z$/, "+00:00") : null);
-type DetailsDone = { fields?: boolean; image?: boolean; photo?: boolean; proof?: boolean; lead?: boolean; note?: string };
-const detailsComplete = (d: DetailsDone, s: Row) => Boolean(d.fields && d.lead && (!s.photo_path || (d.image && d.photo)) && (!s.discount_proof_path || d.proof));
+type DetailsDone = { fields?: boolean; image?: boolean; photo?: boolean; proof?: boolean; lead?: boolean; pdf?: boolean; note?: string };
+// `pdf` was added after go-live: sign-ups finished before it get their PDF on the next catch-up.
+const detailsComplete = (d: DetailsDone, s: Row) => Boolean(d.fields && d.lead && (!s.photo_path || (d.image && d.photo)) && (!s.discount_proof_path || d.proof) && (!s.signed_at || d.pdf));
 
 /**
  * What the old Zoho form put on the Contact and the member sync doesn't carry: the agreement
@@ -547,6 +549,17 @@ export async function pushSignupDetails(signupId: string): Promise<DetailsDone |
         if (rec.File_Upload) done.proof = false;
         notes.push(`record: ${res.code} ${res.message}`);
       }
+    }
+    // The signed agreement as a PDF in the member's Attachments (NextFab asked, Dec 2026). Marked
+    // done once uploaded, so a retry never attaches a second copy.
+    if (s.signed_at && !done.pdf) {
+      try {
+        const sig = s.signature_path ? await readStoredFile(String(s.signature_path)).catch(() => null) : null;
+        const group = s.group_id ? await db.get("groups", String(s.group_id)).catch(() => null) : null;
+        const bytes = await agreementPdf({ ...s, group_name: group?.name ?? null }, sig);
+        await zoho.uploadAttachment("Contacts", zohoId!, { bytes, name: agreementFileName(s), type: "application/pdf" });
+        done.pdf = true;
+      } catch (e) { notes.push(`agreement pdf: ${(e as Error).message}`); }
     }
     if (done.fields && !done.lead) {
       const email = normEmail(s.email);

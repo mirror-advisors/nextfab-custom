@@ -188,6 +188,12 @@ export async function uploadFile(file: { bytes: Buffer; name: string; type: stri
   return id;
 }
 
+/** Add a file to a record's Attachments related list. Returns the attachment's ID. */
+export async function uploadAttachment(module: string, id: string, file: { bytes: Buffer; name: string; type: string }): Promise<string | null> {
+  const json = await zohoUpload(`/${module}/${id}/Attachments`, file);
+  return (json.data as { details?: { id?: string } }[] | undefined)?.[0]?.details?.id ?? null;
+}
+
 /** Set a record's own picture (the image shown at the top of the record). */
 export async function uploadRecordImage(module: string, id: string, file: { bytes: Buffer; name: string; type: string }) {
   await zohoUpload(`/${module}/${id}/photo`, file);
