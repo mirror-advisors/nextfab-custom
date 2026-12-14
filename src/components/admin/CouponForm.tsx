@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useFormStatus } from "react-dom";
+import Select from "@/components/Select";
 
 const money = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 
@@ -37,9 +38,7 @@ export default function CouponForm({ action, products, idem }: { action: (fd: Fo
       </label>
       <div className="flex gap-2">
         <label className="flex-1"><span className="nf-label">Type</span>
-          <select name="kind" value={kind} onChange={(e) => setKind(e.target.value as "amount" | "percent")} className="nf-input">
-            <option value="amount">$ off</option><option value="percent">% off</option>
-          </select>
+          <Select name="kind" ariaLabel="Discount kind" value={kind} onChange={(v) => setKind(v as "amount" | "percent")} options={[{ value: "amount", label: "$ off" }, { value: "percent", label: "% off" }]} />
         </label>
         <label className="flex-1"><span className="nf-label">{kind === "percent" ? "Percent" : "Dollars"}</span>
           <input name="value" type="number" min="1" max={kind === "percent" ? 100 : undefined} step="1" required value={value} onChange={(e) => setValue(e.target.value)} className="nf-input" />
@@ -47,9 +46,7 @@ export default function CouponForm({ action, products, idem }: { action: (fd: Fo
       </div>
       <div className="flex gap-2">
         <label className="flex-1"><span className="nf-label">Lasts</span>
-          <select name="duration" value={duration} onChange={(e) => setDuration(e.target.value as typeof duration)} className="nf-input">
-            <option value="once">First payment</option><option value="repeating">Some months</option><option value="forever">Every payment</option>
-          </select>
+          <Select name="duration" ariaLabel="Applies to" value={duration} onChange={(v) => setDuration(v as typeof duration)} options={[{ value: "once", label: "First payment" }, { value: "repeating", label: "Some months" }, { value: "forever", label: "Every payment" }]} />
         </label>
         {duration === "repeating" && (
           <label className="w-24"><span className="nf-label">Months</span>

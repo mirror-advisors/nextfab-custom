@@ -5,6 +5,7 @@ import { requestRemoveFromGroupAction } from "@/app/portal/actions";
 import { requestError } from "@/lib/portal-errors";
 import { Alert, GhostLink, Panel, Pill, toneFor } from "@/components/portal/ui";
 import { signupUrl } from "@/lib/main-site";
+import Select from "@/components/Select";
 
 export default async function Group({ searchParams }: { searchParams: Promise<{ requested?: string; error?: string }> }) {
   const me = await requireMember();
@@ -35,10 +36,7 @@ export default async function Group({ searchParams }: { searchParams: Promise<{ 
       {others.length > 0 && (
         <Panel title="Remove someone from the group">
           <form action={requestRemoveFromGroupAction} className="space-y-3">
-            <select name="who" required aria-label="Group member" className="nf-input" defaultValue="">
-              <option value="" disabled>Choose a member…</option>
-              {others.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-            </select>
+            <Select name="who" required ariaLabel="Group member" placeholder="Choose a member…" options={others.map((r) => ({ value: String(r.id), label: String(r.name) }))} />
             <textarea name="note" rows={2} maxLength={1500} className="nf-input" placeholder="When should their access end? (optional)" />
             <button className="nf-btn text-sm">Ask Member Services to remove them</button>
             <p className="text-xs text-[#5b6b73]">This is a request: Member Services confirms it before anything changes.</p>

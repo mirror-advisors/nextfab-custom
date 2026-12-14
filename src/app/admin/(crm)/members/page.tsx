@@ -3,6 +3,7 @@ import { db } from "@/lib/store";
 import { requireStaff } from "@/lib/auth";
 import { MEMBERSHIP_STATUSES } from "@/lib/picklists";
 import { Badge, NewButton, PageHead, Table, fmtDate, statusTone } from "@/components/admin/ui";
+import Select from "@/components/Select";
 
 export default async function Members({ searchParams }: { searchParams: Promise<{ q?: string; status?: string }> }) {
   await requireStaff("view_members");
@@ -21,9 +22,7 @@ export default async function Members({ searchParams }: { searchParams: Promise<
     <>
       <PageHead title="Members" sub="Formerly the Contacts module. Email is unique — duplicates are blocked." action={<NewButton href="/admin/members/new">Create Member</NewButton>} />
       <form className="mb-4 flex flex-wrap gap-2">
-        <select name="status" aria-label="Status" defaultValue={status} className="nf-input !w-auto !py-1.5 text-sm">
-          <option value="">Any status</option>{MEMBERSHIP_STATUSES.map((s) => <option key={s}>{s}</option>)}
-        </select>
+        <Select name="status" ariaLabel="Status" defaultValue={status} size="sm" className="w-44" options={[{ value: "", label: "Any status" }, ...MEMBERSHIP_STATUSES.map((s) => ({ value: s, label: s }))]} />
         <input name="q" aria-label="Search" defaultValue={q} placeholder="Name, email, phone, MMID" className="nf-input !w-64 !py-1.5 text-sm" />
         <button className="rounded bg-nf-navy px-3 text-sm text-white">Filter</button>
       </form>

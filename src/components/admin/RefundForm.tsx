@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import ConfirmSubmit from "./ConfirmSubmit";
+import Select from "@/components/Select";
 
 const money = (n: number) => n.toLocaleString("en-US", { style: "currency", currency: "USD" });
 
@@ -26,7 +27,7 @@ export default function RefundForm({ action, invoice, idem, left, memberName, li
       <label className="text-xs">Amount ($)
         <input name="amount" type="number" step="0.01" min="0.5" max={left} value={amount} onChange={(e) => setAmount(Number(e.target.value))} className="nf-input !w-28 !py-1" />
       </label>
-      <label className="text-xs">Reason<select name="reason" className="nf-input !w-44 !py-1">{REASONS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
+      <label className="text-xs">Reason<Select name="reason" ariaLabel="Reason" size="sm" className="w-44" defaultValue={REASONS[0][0]} options={REASONS.map(([v, l]) => ({ value: v, label: l }))} /></label>
       <label className="min-w-48 flex-1 text-xs">Note<input name="note" className="nf-input !py-1" placeholder="Why, for the audit log" /></label>
       {valid
         ? <ConfirmSubmit label={overLimit ? "Ask a manager" : "Refund"} confirm={overLimit ? `Ask a manager to refund ${money(amount)}` : `Refund ${money(amount)} to ${memberName}`} tone={overLimit ? "primary" : "danger"} />
