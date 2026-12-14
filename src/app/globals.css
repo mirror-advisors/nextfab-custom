@@ -225,11 +225,3 @@ button:disabled { cursor: not-allowed; }
   [data-ui="admin"] button:not(:disabled):active, .nf-press:not(:disabled):active { transform: none; }
   .nf-note.is-filled { animation: none; }
 }
-
-/* Sign-up form steps: the new step slides in from the side it came from. */
-@keyframes nf-step-fwd { from { opacity: 0; transform: translateX(28px); } to { opacity: 1; transform: none; } }
-@keyframes nf-step-back { from { opacity: 0; transform: translateX(-28px); } to { opacity: 1; transform: none; } }
-@keyframes nf-step-fade { from { opacity: 0; } to { opacity: 1; } }
-.nf-step-fwd { animation: nf-step-fwd .4s var(--ease-out) both; }
-.nf-step-back { animation: nf-step-back .4s var(--ease-out) both; }
-@media (prefers-reduced-motion: reduce) { .nf-step-fwd, .nf-step-back { animation: nf-step-fade .2s linear both; } }

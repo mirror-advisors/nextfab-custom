@@ -39,10 +39,9 @@ export default function SignaturePad({ onChange, invalid }: { onChange: (dataUrl
         img.src = keep;
       }
     };
-    // Watch the pad itself, not the window: it may start out on a hidden step with no width.
-    const ro = new ResizeObserver(setup);
-    ro.observe(c);
-    return () => ro.disconnect();
+    setup();
+    window.addEventListener("resize", setup);
+    return () => window.removeEventListener("resize", setup);
   }, []);
 
   const pos = (e: React.PointerEvent) => {

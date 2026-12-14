@@ -17,17 +17,6 @@ import { onParentViewport, openInTopWindow, scrollToElement, scrollToTop } from 
 
 type Course = { id: string; name: string; level: string; start_date: string; price: number };
 
-// The form is shown one step at a time. Every step stays mounted (only hidden), so the browser
-// keeps typed values and chosen files, and one submit sends everything.
-const STEP_FIELDS: string[][] = [
-  ["plan", "discount_type", "discount_plan", "discount_proof_link", "discount_proof", "group_id", "course_id"],
-  ["first_name", "last_name", "preferred_name", "phone", "email", "confirm_email", "dob", "photo"],
-  ["address_line1", "address_line2", "city", "state", "postal_code", "country", "ec_first_name", "ec_last_name", "ec_phone"],
-];
-const LAST = STEP_FIELDS.length; // the Review & sign step
-const stepOf = (k: string) => { const i = STEP_FIELDS.findIndex((f) => f.includes(k)); return i < 0 ? LAST : i; };
-const FIRST_STEP: Record<SignupType, string> = { membership: "Choose your plan", group: "Select Your Group", "maker-series": "Choose your course" };
-
 export type SignupInitial = Record<string, string> & { hasPhoto?: string; hasProof?: string };
 
 /** Set when the form is shown in an iframe on NextFab's own website (/embed/...). */
@@ -81,47 +70,6 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
   const [email, setEmail] = useState(initial.email ?? "");
   const [confirmEmail, setConfirmEmail] = useState(initial.email ?? "");
   const [signature, setSignature] = useState("");
-
-  // A saved sign-up reopens on the last step: everything is filled in, only the signature is new.
-  const [step, setStep] = useState(resume ? LAST : 0);
-  const [reached, setReached] = useState(resume ? LAST : 0);
-  const [dir, setDir] = useState(0);
-  const [recap, setRecap] = useState<Record<string, string>>({});
-  const focusAfter = useRef<string | null>(null);
-  const titles = [FIRST_STEP[type], "Your details", "Address & emergency contact", "Review & sign"];
-
-  function goTo(n: number) {
-    if (n === step) return;
-    setDir(n > step ? 1 : -1);
-    setStep(n);
-    setReached((r) => Math.max(r, n));
-  }
-
-  function focusField(k: string) {
-    const el = document.getElementById(k);
-    scrollToElement(el);
-    const focusable = el?.matches("input,select,textarea") ? el : el?.querySelector<HTMLElement>("input:not([type=hidden]),select,textarea,canvas,[tabindex]");
-    focusable?.focus({ preventScroll: true });
-  }
-
-  // After the step changes: jump to the field that needs fixing, or to the top of the new step.
-  useEffect(() => {
-    if (!dir) return;
-    if (focusAfter.current) { focusField(focusAfter.current); focusAfter.current = null; }
-    else scrollToTop();
-    if (step === LAST && formRef.current) {
-      const r: Record<string, string> = {};
-      new FormData(formRef.current).forEach((val, k) => { if (typeof val === "string") r[k] = val.trim(); });
-      setRecap(r);
-    }
-  }, [step, dir]);
-  useEffect(() => {
-    if (resume && formRef.current) {
-      const r: Record<string, string> = {};
-      new FormData(formRef.current).forEach((val, k) => { if (typeof val === "string") r[k] = val.trim(); });
-      setRecap(r);
-    }
-  }, [resume]);
 
   const course = courses.find((c) => c.id === courseId);
   const quote = useMemo(
@@ -187,16 +135,6 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
     };
   }
 
-  function showErrors(errs: FieldErrors) {
-    setErrors(errs);
-    const keys = Object.keys(errs).filter((k) => k !== "_form");
-    if (!keys.length) return;
-    const s = Math.min(...keys.map(stepOf));
-    const first = keys.find((k) => stepOf(k) === s)!;
-    if (s === step) focusField(first);
-    else { focusAfter.current = first; goTo(s); }
-  }
-
   async function onSubmit(ev: React.FormEvent) {
     ev.preventDefault();
     const fd = new FormData(formRef.current!);
@@ -212,16 +150,15 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
     });
     if (couponInput.trim() && !coupon) errs.coupon_code = "Apply a valid coupon or clear the field";
     if (couponLimited) errs.coupon_code = couponText ?? "Coupon not valid";
-    // Before the last step, "Next" only checks the fields on this step.
-    if (step < LAST) {
-      const here = Object.fromEntries(Object.entries(errs).filter(([k]) => stepOf(k) === step));
-      setErrors(here);
-      if (Object.keys(here).length) focusField(Object.keys(here)[0]);
-      else goTo(step + 1);
+    setErrors(errs);
+    if (Object.keys(errs).length) {
+      const first = Object.keys(errs)[0];
+      const el = document.getElementById(first);
+      scrollToElement(el);
+      const focusable = el?.matches("input,select,textarea") ? el : el?.querySelector<HTMLElement>("input:not([type=hidden]),select,textarea,canvas,[tabindex]");
+      focusable?.focus({ preventScroll: true });
       return;
     }
-    if (Object.keys(errs).length) { showErrors(errs); return; }
-    setErrors({});
     if (!coupon) fd.delete("coupon_code");
     setSubmitting(true);
     // Phone photos are often 3-8 MB; shrink them so the whole request stays under the host's limit.
@@ -252,9 +189,8 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
         else router.push(data.redirect);
         return;
       }
-      const errs: FieldErrors = data.errors ?? { _form: "Something went wrong. Please try again." };
-      if (Object.keys(errs).some((k) => k !== "_form")) showErrors(errs);
-      else { setErrors(errs); scrollToTop(); }
+      setErrors(data.errors ?? { _form: "Something went wrong. Please try again." });
+      scrollToTop();
     } catch (err) {
       setErrors({ _form: (err as { tooLarge?: boolean }).tooLarge
         ? "Your files are too large to upload. Use a smaller photo (under 4 MB) and try again."
@@ -271,18 +207,15 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
       {embed?.returnUrl && <input type="hidden" name="embed_return" value={embed.returnUrl} />}
       {resume && <input type="hidden" name="resume" value={resume} />}
 
-      <div className="min-w-0 bg-white p-5 shadow-sm sm:p-8">
+      <div className="bg-white p-5 shadow-sm sm:p-8">
         {errors._form && <div role="alert" className="mb-6 border-l-4 border-red-500 bg-red-50 p-4 text-sm text-red-800">{errors._form}</div>}
         {resume && (
           <div role="status" className="mb-6 border-l-4 border-nf-sky bg-nf-mist p-4">
             <p className="text-lg font-medium text-nf-navy">You&apos;re almost a member.</p>
-            <p className="mt-1 text-sm">Your agreement is saved and no payment has gone through yet. Your details are filled in from before. Sign again below and continue to payment, or use the steps above to change anything.</p>
+            <p className="mt-1 text-sm">Your agreement is saved and no payment has gone through yet. Check your details, sign again at the bottom, and continue to payment.</p>
           </div>
         )}
 
-        <Steps titles={titles} step={step} reached={reached} onGo={goTo} />
-
-        <div hidden={step !== 0} className={step === 0 ? stepAnim(dir) : ""}>
         {type === "membership" && (
           <Section n={1} title="Choose your plan" sub="Prices update automatically as you choose.">
             <div id="plan" className="grid gap-3 sm:grid-cols-2">
@@ -382,10 +315,8 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
             {errors.course_id && <p className="nf-err">{errors.course_id}</p>}
           </Section>
         )}
-        </div>
 
-        <div hidden={step !== 1} className={step === 1 ? stepAnim(dir) : ""}>
-        <Section n={2} title="Your details">
+        <Section n={2} title="Member information">
           <div className="grid gap-5 sm:grid-cols-2">
             <Field label="First name" name="first_name" required error={errors.first_name}>
               <input id="first_name" name="first_name" autoComplete="given-name" className="nf-input" defaultValue={v("first_name")} aria-invalid={!!errors.first_name} />
@@ -417,12 +348,8 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
               <input id="photo" name="photo" type="file" accept=".png,.jpg,.jpeg,.gif,.pdf" className="nf-input" onChange={onFile("photo")} aria-invalid={!!errors.photo} />
             </Field>
           </div>
-        </Section>
-        </div>
 
-        <div hidden={step !== 2} className={step === 2 ? stepAnim(dir) : ""}>
-        <Section n={3} title="Address & emergency contact">
-          <h3 className="mb-3 font-medium">Billing address</h3>
+          <h3 className="mb-3 mt-8 font-medium">Billing address</h3>
           <div className="grid gap-5 sm:grid-cols-2">
             <Field className="sm:col-span-2" label="Address line 1" name="address_line1" required error={errors.address_line1}>
               <input id="address_line1" name="address_line1" autoComplete="address-line1" className="nf-input" defaultValue={v("address_line1")} aria-invalid={!!errors.address_line1} />
@@ -457,11 +384,8 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
             </Field>
           </div>
         </Section>
-        </div>
 
-        <div hidden={step !== LAST} className={step === LAST ? stepAnim(dir) : ""}>
-        <Section n={4} title="Review & sign">
-          <Recap type={type} values={recap} plan={plan} addons={addons} groups={groups} course={course} onEdit={goTo} />
+        <Section n={3} title="Review & sign">
           <p id="terms-label" className="nf-label">Terms & Conditions</p>
           <div role="region" aria-labelledby="terms-label" className="h-48 overflow-y-auto whitespace-pre-line border border-gray-200 bg-gray-50 p-4 text-sm leading-6 text-gray-700" tabIndex={0}>{TERMS}</div>
           <label id="agree_terms" className="mt-4 flex items-start gap-3 text-sm">
@@ -479,18 +403,6 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
             <p className="mt-6 bg-nf-mist p-4 text-sm leading-6">Group members are not billed directly; your membership is covered under your organization&apos;s agreement. Adult members can add junior members (ages 10 - 17) at any time. <Link href={embed ? embed.links.junior : "/join/junior"} target={embed ? "_top" : undefined} className="text-nf-blue underline">Learn more about junior memberships here</Link>.</p>
           )}
         </Section>
-        </div>
-
-        <div className="mt-8 flex items-center justify-between gap-4 border-t border-gray-200 pt-6">
-          {step > 0
-            ? <button type="button" onClick={() => { setErrors({}); goTo(step - 1); }} className="px-1 py-2 text-sm font-medium text-nf-blue hover:underline">← Back</button>
-            : <span />}
-          {step < LAST ? (
-            <button type="submit" className="nf-btn px-6 py-3 text-sm uppercase tracking-wider">Next: {titles[step + 1]} →</button>
-          ) : !payLink && (
-            <button type="submit" disabled={submitting} className="nf-btn px-6 py-3 text-sm uppercase tracking-wider">{submitting ? "Saving…" : "Continue →"}</button>
-          )}
-        </div>
       </div>
 
       {/* Order summary */}
@@ -550,7 +462,7 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
             </a>
           ) : (
             <button type="submit" disabled={submitting} className="nf-btn mt-6 w-full py-3 text-base uppercase tracking-wider">
-              {submitting ? "Saving…" : step < LAST ? "Next" : "Continue"}
+              {submitting ? "Saving…" : "Continue"}
             </button>
           )}
           <p className="mt-3 text-center text-xs text-white/50">
@@ -581,66 +493,5 @@ function Section({ n, title, children, sub }: { n: number; title: string; childr
       {sub && <p className="mb-5 ml-11 text-sm text-gray-500">{sub}</p>}
       <div className={sub ? "" : "mt-5"}>{children}</div>
     </section>
-  );
-}
-
-const stepAnim = (dir: number) => (dir > 0 ? "nf-step-fwd" : dir < 0 ? "nf-step-back" : "");
-
-function Steps({ titles, step, reached, onGo }: { titles: string[]; step: number; reached: number; onGo: (n: number) => void }) {
-  return (
-    <nav aria-label="Sign-up steps" className="mb-8">
-      <p className="mb-3 text-xs uppercase tracking-widest text-gray-500 sm:hidden">Step {step + 1} of {titles.length} · {titles[step]}</p>
-      <ol className="flex items-center gap-2">
-        {titles.map((t, i) => {
-          const done = i < step, current = i === step, open = i <= reached && !current;
-          return (
-            <li key={t} className="flex min-w-0 flex-1 items-center gap-2 last:flex-none">
-              <button type="button" disabled={!open} onClick={() => onGo(i)} aria-current={current ? "step" : undefined}
-                className={`flex min-w-0 items-center gap-2 text-left text-sm leading-tight transition-colors ${open ? "cursor-pointer hover:text-nf-blue" : "cursor-default"} ${current ? "font-medium text-nf-ink" : "text-gray-500"}`}>
-                <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs transition-colors duration-300 ${current ? "bg-nf-blue text-white ring-4 ring-nf-sky/30" : done || i <= reached ? "bg-nf-sky text-white" : "bg-gray-200 text-gray-500"}`}>
-                  {done ? "✓" : i + 1}
-                </span>
-                <span className="hidden max-w-[9rem] lg:inline">{t}</span>
-              </button>
-              {i < titles.length - 1 && (
-                <span className="h-0.5 min-w-4 flex-1 overflow-hidden rounded bg-gray-200">
-                  <span className="block h-full bg-nf-sky transition-[width] duration-500 ease-out" style={{ width: i < step ? "100%" : "0%" }} />
-                </span>
-              )}
-            </li>
-          );
-        })}
-      </ol>
-    </nav>
-  );
-}
-
-function Recap({ type, values: f, plan, addons, groups, course, onEdit }: {
-  type: SignupType; values: Record<string, string>; plan: PlanId | ""; addons: Record<AddonId, boolean>;
-  groups: GroupOption[]; course?: Course; onEdit: (step: number) => void;
-}) {
-  const choice = type === "membership"
-    ? [plan ? (plan === "discounted" && f.discount_plan && Object.hasOwn(DISCOUNT_PLANS, f.discount_plan) ? `${DISCOUNT_PLANS[f.discount_plan as DiscountPlanId].label} (discounted)` : PLANS[plan].label) : "",
-       ...(Object.keys(ADDONS) as AddonId[]).filter((a) => addons[a]).map((a) => ADDONS[a].label)].filter(Boolean).join(" + ")
-    : type === "group" ? (groups.find((g) => g.code === f.group_id)?.name ?? f.group_id ?? "")
-    : course?.name ?? "";
-  const rows: [string, string, number][] = [
-    [type === "membership" ? "Plan" : type === "group" ? "Group" : "Course", choice, 0],
-    ["Name", [f.first_name, f.last_name].filter(Boolean).join(" ") + (f.preferred_name ? ` (${f.preferred_name})` : ""), 1],
-    ["Email", f.email ?? "", 1],
-    ["Phone", f.phone ?? "", 1],
-    ["Address", [f.address_line1, f.address_line2, f.city, [f.state, f.postal_code].filter(Boolean).join(" "), f.country].filter(Boolean).join(", "), 2],
-    ["Emergency contact", [[f.ec_first_name, f.ec_last_name].filter(Boolean).join(" "), f.ec_phone].filter(Boolean).join(", "), 2],
-  ];
-  return (
-    <dl className="mb-8 divide-y divide-gray-100 border border-gray-200 text-sm">
-      {rows.map(([label, value, s]) => (
-        <div key={label} className="flex items-start gap-4 px-4 py-3">
-          <dt className="w-36 shrink-0 text-gray-500">{label}</dt>
-          <dd className="min-w-0 flex-1 break-words">{value || <span className="text-gray-400">Not entered</span>}</dd>
-          <button type="button" onClick={() => onEdit(s)} className="shrink-0 text-nf-blue hover:underline">Edit</button>
-        </div>
-      ))}
-    </dl>
   );
 }
