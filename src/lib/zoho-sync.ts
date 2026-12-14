@@ -465,7 +465,8 @@ const DISCOUNT_TO_ZOHO: Record<string, string> = {
   Student: "Student or Recent Graduate", Military: "Military or Veteran", Educator: "Educator", Senior: "Senior", "First Responder": "First Responder", Artisan: "Artisan",
 };
 const zohoDateTime = (iso: unknown) => (iso ? new Date(String(iso)).toISOString().replace(/\.\d{3}Z$/, "+00:00") : null);
-type DetailsDone = { fields?: boolean; image?: boolean; photo?: boolean; proof?: boolean; note?: string };
+type DetailsDone = { fields?: boolean; image?: boolean; photo?: boolean; proof?: boolean; lead?: boolean; note?: string };
+const detailsComplete = (d: DetailsDone, s: Row) => Boolean(d.fields && d.lead && (!s.photo_path || (d.image && d.photo)) && (!s.discount_proof_path || d.proof));
 
 /**
  * What the old Zoho form put on the Contact and the member sync doesn't carry: the agreement
@@ -489,7 +490,7 @@ export async function pushSignupDetails(signupId: string): Promise<DetailsDone |
   const key = `signup-zoho:${signupId}`;
   const done: DetailsDone = JSON.parse((await getState(key)) ?? "{}");
   const wantPhoto = Boolean(s.photo_path), wantProof = Boolean(s.discount_proof_path);
-  if (done.fields && (!wantPhoto || (done.image && done.photo)) && (!wantProof || done.proof)) return done;
+  if (detailsComplete(done, s)) return done;
 
   const memberId = String(s.member_id);
   let zohoId = (await linkFor("members", memberId))?.zoho_id ?? null;
@@ -547,11 +548,59 @@ export async function pushSignupDetails(signupId: string): Promise<DetailsDone |
         notes.push(`record: ${res.code} ${res.message}`);
       }
     }
+    if (done.fields && !done.lead) {
+      const email = normEmail(s.email);
+      const err = email ? await convertMatchingLeads(zohoId!, email).catch((e) => (e as Error).message) : null;
+      if (err) notes.push(`lead conversion: ${err}`);
+      else done.lead = true;
+    }
     done.note = notes.join("; ").slice(0, 400) || undefined;
     await setState(key, JSON.stringify(done));
     if (notes.length) console.warn("[zoho-sync] sign-up details", signupId, done.note);
     return done;
   });
+}
+
+// ---------- a matching Lead becomes the member ----------
+// NextFab's "Lead conversion" rule converted a same-email Lead with overwrite on, so older Lead
+// details replaced what the member had just entered; it doesn't run for the app's writes. NextFab
+// asked (Dec 2026) that the form's details win, so: convert with overwrite off, then carry the
+// Lead's status history onto the member as that rule's function did.
+const LEAD_HISTORY_FIELDS = ["Lead_Status", "Modified_By", "Modified_Time", "Lead_Type", "Moved_To__s", "Duration_Days", "Lead_Source", "Lead_Owner"];
+const userRef = (v: unknown) => (v && typeof v === "object" && "id" in v ? { id: String((v as { id: unknown }).id) } : null);
+
+/** Converts every open Lead with this email into the Contact. Returns an error note, or null when done. */
+export async function convertMatchingLeads(contactId: string, email: string): Promise<string | null> {
+  const { data } = await zoho.coql(`select id from Leads where Email = ${zoho.coqlValue(email)} limit 10`);
+  for (const lead of data) {
+    const leadId = String(lead.id);
+    const history = await zoho.getRelated("Leads", leadId, "Lead_Status_History", LEAD_HISTORY_FIELDS).catch(() => []);
+    const r = await zoho.convertLeadInto(leadId, contactId, false);
+    if (!r.ok) return `lead ${leadId}: ${r.message}`;
+    // Mark the app's copy too (the sign-up already does when the Lead was in the app).
+    const row = await rowForZoho("leads", leadId);
+    if (row && !row.converted_at) await db.rawUpdate("leads", row.id, { converted_at: new Date().toISOString(), lead_status: "Closed Lead" });
+    if (!history.length) continue;
+    const rows = history.map((h) => ({
+      Lead_Name: { id: leadId },
+      Lead_Status: h.Lead_Status ?? null,
+      Status_Modified_By: userRef(h.Modified_By),
+      Status_Modified_Time: h.Modified_Time ?? null,
+      Lead_Type: h.Lead_Type ?? null,
+      Status_Moved_To: h.Moved_To__s ?? null,
+      Duration_Days: h.Duration_Days === null || h.Duration_Days === undefined || h.Duration_Days === "" ? "-" : String(h.Duration_Days),
+      Lead_Source: h.Lead_Source ?? null,
+      Lead_Owner: userRef(h.Lead_Owner),
+    }));
+    // A subform is replaced as a whole: keep the member's existing rows (they carry their ids).
+    const contact = await zoho.getRecord("Contacts", contactId).catch(() => null);
+    const existing = Array.isArray(contact?.Leads_Status_History) ? (contact!.Leads_Status_History as zoho.ZohoRecord[]) : [];
+    let [res] = await zoho.updateRecords("Contacts", [{ id: contactId, Leads_Status_History: [...rows, ...existing] }]);
+    // Some orgs refuse a lookup to a Lead that has just been converted: keep the history without it.
+    if (!res.ok) [res] = await zoho.updateRecords("Contacts", [{ id: contactId, Leads_Status_History: [...rows.map((r) => ({ ...r, Lead_Name: undefined })), ...existing] }]);
+    if (!res.ok) console.warn("[zoho-sync] lead history", leadId, res.code, res.message); // the conversion itself went through
+  }
+  return null;
 }
 
 // ---------- catch-up ----------
@@ -584,8 +633,7 @@ export async function catchUp(opts: { fullPull?: boolean; limit?: number } = {})
     const paid = (await db.list("signups", { order: "created_at", ascending: false, limit: 200 })).filter((x) => ["paid", "complete"].includes(String(x.status)) && x.member_id);
     for (const x of paid.slice(0, 50)) {
       const st = JSON.parse((await getState(`signup-zoho:${x.id}`)) ?? "{}") as DetailsDone;
-      const complete = st.fields && (!x.photo_path || (st.image && st.photo)) && (!x.discount_proof_path || st.proof);
-      if (!complete && (await pushSignupDetails(String(x.id)))?.fields) details++;
+      if (!detailsComplete(st, x) && (await pushSignupDetails(String(x.id)))?.fields) details++;
     }
   } catch (e) { warnOnce(e); }
   report.signupDetails = details;
