@@ -265,6 +265,12 @@ async function rowForZoho(table: SyncTable, zohoId: string): Promise<Row | null>
     return l ? await db.get(table as Table, String(l.row_id)) : null;
   } catch (e) { warnOnce(e); return null; }
 }
+/** Ties an imported row to the Zoho record it came from (unless it's tied already), so later
+ * edits update that record instead of creating a second one, and Zoho's changes find the row. */
+export async function linkImported(table: SyncTable, rowId: string, zohoId: string) {
+  if (await linkFor(table, rowId)) return;
+  await saveLink(table, rowId, { zoho_id: zohoId, status: "ok" });
+}
 async function saveLink(table: SyncTable, rowId: string, patch: { zoho_id?: string | null; status: string; error?: string | null }) {
   try {
     const l = await linkFor(table, rowId);
