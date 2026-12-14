@@ -1,4 +1,5 @@
-// One-time copy of Zoho records into the app (no sync links, no writes to Zoho). Used to try
+// One-time copy of Zoho records into the app (no writes to Zoho). Each row is linked to its
+// Zoho record, so the sync updates that record later instead of creating a duplicate. Used to try
 // the staff console on real data, and as the go-live backfill. Safe to run again: existing
 // rows are found by email (members, leads) or Group ID (groups) and left as they are.
 //
@@ -7,7 +8,7 @@
 import "server-only";
 import { db, DuplicateError, normEmail } from "./store";
 import * as zoho from "./zoho";
-import { existingFields, fromZoho, SELECT, STATUS_FROM_ZOHO } from "./zoho-sync";
+import { existingFields, fromZoho, linkImported, SELECT, STATUS_FROM_ZOHO } from "./zoho-sync";
 
 type Counts = { read: number; inserted: number; existing: number; failed: number };
 const PAGE = 2000;
@@ -58,11 +59,12 @@ export async function importFromZoho(opts: { members?: boolean; leads?: boolean;
           const existing = (await db.findOne("groups", { group_code: code })) ?? (code !== oldCode ? await db.findOne("groups", { group_code: oldCode }) : null);
           if (existing) {
             if (existing.group_code !== code) await db.rawUpdate("groups", existing.id, { group_code: code });
-            groupIds.set(String(rec.id), existing.id); c.existing++; continue;
+            groupIds.set(String(rec.id), existing.id); await linkImported("groups", existing.id, String(rec.id)); c.existing++; continue;
           }
           const data = await fromZoho("groups", rec, resolve);
           const row = await db.rawInsert("groups", { ...data, group_code: code });
           groupIds.set(String(rec.id), row.id);
+          await linkImported("groups", row.id, String(rec.id));
           c.inserted++;
         } catch (e) { c.failed++; log(`group ${rec.id}: ${(e as Error).message}`); }
       }
@@ -81,14 +83,17 @@ export async function importFromZoho(opts: { members?: boolean; leads?: boolean;
           const email = normEmail(rec.Email);
           const data = await fromZoho(table, rec, resolve);
           if (!data.first_name) data.first_name = "(no name)";
-          if (email && (await db.findOne(table, { email }))) { c.existing++; return; }
+          const byEmail = email ? await db.findOne(table, { email }) : null;
+          if (byEmail) { await linkImported(table, byEmail.id, String(rec.id)); c.existing++; return; }
           if (!email) {
             // No email to match on: name (+ MM3 ID for members). Empty values are left out, as eq can't match NULL.
             const eq = Object.fromEntries(Object.entries({ first_name: data.first_name, last_name: data.last_name, mmid: table === "members" ? data.mmid : null }).filter(([, v]) => v));
-            if (await db.findOne(table, eq)) { c.existing++; return; }
+            const byName = await db.findOne(table, eq);
+            if (byName) { await linkImported(table, byName.id, String(rec.id)); c.existing++; return; }
           }
           if (table === "members") data.membership_status = STATUS_FROM_ZOHO[String(rec.Membership_Status ?? "")] ?? "Inactive";
-          await db.rawInsert(table, data);
+          const row = await db.rawInsert(table, data);
+          await linkImported(table, row.id, String(rec.id));
           c.inserted++;
         } catch (e) {
           if (e instanceof DuplicateError) c.existing++;
