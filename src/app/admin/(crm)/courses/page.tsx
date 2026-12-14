@@ -6,6 +6,7 @@ import { courseStatus, slugify } from "@/lib/courses";
 import { coursePrice, money } from "@/lib/pricing";
 import { signupUrl } from "@/lib/main-site";
 import { Badge, PageHead, Table, fmtDate, statusTone } from "@/components/admin/ui";
+import Select from "@/components/Select";
 
 export default async function Courses({ searchParams }: { searchParams: Promise<{ e?: string }> }) {
   await requireStaff("view_members");
@@ -47,7 +48,7 @@ export default async function Courses({ searchParams }: { searchParams: Promise<
       <PageHead title="Maker Series" sub="Course set-up. Price is set by level: Beginner $799, all others $999. Status updates automatically when a course ends." />
       <form action={create} className="mb-6 grid gap-3 rounded-lg border border-gray-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_auto]">
         <input name="name" aria-label="Course name" placeholder="Course name" className="nf-input !py-1.5 text-sm" />
-        <select name="level" aria-label="Level" className="nf-input !py-1.5 text-sm" defaultValue=""><option value="" disabled>Level</option><option>Beginner</option><option>Intermediate</option><option>Advanced</option></select>
+        <Select name="level" ariaLabel="Level" size="sm" placeholder="Level" options={["Beginner", "Intermediate", "Advanced"]} />
         <label className="text-xs text-gray-500">Start<input name="start_date" type="date" min={today} className="nf-input !py-1.5 text-sm" /></label>
         <label className="text-xs text-gray-500">End<input name="end_date" type="date" min={today} className="nf-input !py-1.5 text-sm" /></label>
         <button className="nf-btn self-end text-sm">Create course</button>

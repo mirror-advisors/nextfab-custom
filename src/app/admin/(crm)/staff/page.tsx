@@ -5,6 +5,7 @@ import { hashPassword, requireStaff, ROLES, type Role } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { money } from "@/lib/pricing";
 import { Badge, PageHead, Table, fmtDateTime } from "@/components/admin/ui";
+import Select from "@/components/Select";
 
 const ROLE_KEYS = Object.keys(ROLES) as Role[];
 
@@ -104,7 +105,7 @@ export default async function StaffPage({ searchParams }: { searchParams: Promis
                 <td className="px-4 py-3" colSpan={5}>
                   <form action={update} className="flex flex-wrap items-center gap-3">
                     <input type="hidden" name="id" value={s.id} />
-                    <select name="role" aria-label={`Role for ${s.name}`} defaultValue={String(s.role)} className="nf-input !w-40 !py-1 text-sm">{ROLE_KEYS.map((r) => <option key={r} value={r}>{ROLES[r]}</option>)}</select>
+                    <Select name="role" ariaLabel={`Role for ${s.name}`} defaultValue={String(s.role)} size="sm" className="w-40" options={ROLE_KEYS.map((r) => ({ value: r, label: ROLES[r] }))} />
                     <label className="text-xs text-gray-500">$ <input name="refund_limit" type="number" min="0" step="1" defaultValue={Number(s.refund_limit ?? 0)} className="nf-input !inline !w-24 !py-1 text-sm" /></label>
                     <label className="flex items-center gap-1 text-xs"><input type="checkbox" name="active" defaultChecked={s.active !== false} /> Active</label>
                     <span className="w-28 text-xs text-gray-500">{s.last_sign_in_at ? fmtDateTime(s.last_sign_in_at) : "Never"}</span>
@@ -125,7 +126,7 @@ export default async function StaffPage({ searchParams }: { searchParams: Promis
             <form action={add} className="space-y-3 text-sm">
               <input name="name" required placeholder="Full name" className="nf-input" />
               <input name="email" type="email" required placeholder="name@nextfab.com" className="nf-input" />
-              <select name="role" className="nf-input" defaultValue="front_desk">{ROLE_KEYS.map((r) => <option key={r} value={r}>{ROLES[r]}</option>)}</select>
+              <Select name="role" ariaLabel="Role" defaultValue="front_desk" options={ROLE_KEYS.map((r) => ({ value: r, label: ROLES[r] }))} />
               <label className="block text-xs text-gray-500">Refund limit ($, Member Services only)<input name="refund_limit" type="number" min="0" defaultValue={0} className="nf-input" /></label>
               <button className="nf-btn w-full py-2 text-sm">Add staff member</button>
             </form>

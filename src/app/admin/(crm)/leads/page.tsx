@@ -3,6 +3,7 @@ import { requireStaff } from "@/lib/auth";
 import { db } from "@/lib/store";
 import { LEAD_STATUSES } from "@/lib/picklists";
 import { Badge, NewButton, PageHead, Table, fmtDate, statusTone } from "@/components/admin/ui";
+import Select from "@/components/Select";
 
 export default async function Leads({ searchParams }: { searchParams: Promise<{ q?: string; status?: string; show?: string }> }) {
   await requireStaff("view_members");
@@ -17,12 +18,8 @@ export default async function Leads({ searchParams }: { searchParams: Promise<{ 
     <>
       <PageHead title="Leads" sub="Prospects who toured, inquired or showed interest but haven't joined." action={<NewButton href="/admin/leads/new">Create Lead</NewButton>} />
       <form className="mb-4 flex flex-wrap gap-2">
-        <select name="show" defaultValue={show} className="nf-input !w-auto !py-1.5 text-sm">
-          <option value="open">Open leads</option><option value="converted">Converted leads</option><option value="all">All</option>
-        </select>
-        <select name="status" defaultValue={status} className="nf-input !w-auto !py-1.5 text-sm">
-          <option value="">Any status</option>{LEAD_STATUSES.map((s) => <option key={s}>{s}</option>)}
-        </select>
+        <Select name="show" defaultValue={show} size="sm" className="w-44" ariaLabel="Which leads" options={[{ value: "open", label: "Open leads" }, { value: "converted", label: "Converted leads" }, { value: "all", label: "All" }]} />
+        <Select name="status" defaultValue={status} size="sm" className="w-44" ariaLabel="Status" options={[{ value: "", label: "Any status" }, ...LEAD_STATUSES.map((s) => ({ value: s, label: s }))]} />
         <input name="q" defaultValue={q} placeholder="Search" className="nf-input !w-56 !py-1.5 text-sm" />
         <button className="rounded bg-nf-navy px-3 text-sm text-white">Filter</button>
       </form>

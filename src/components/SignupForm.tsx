@@ -11,6 +11,7 @@ import { DateSelect, Field, PhoneInput } from "./fields";
 import { shrinkImage } from "@/lib/shrink-image";
 import SignaturePad from "./SignaturePad";
 import GroupPicker, { type GroupOption } from "./GroupPicker";
+import Select from "./Select";
 import { SIGN_STATEMENT, TERMS } from "@/lib/terms";
 import { openInTopWindow, scrollToElement, scrollToTop } from "@/lib/embed-client";
 
@@ -220,16 +221,13 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
               <div className="mt-6 grid gap-5 border-l-4 border-nf-sky bg-nf-mist/60 p-5 sm:grid-cols-2">
                 <p className="text-sm text-gray-600 sm:col-span-2">For artisans, current students, recent graduates (up to one year after graduation), educators, military personnel, veterans, seniors and first responders.</p>
                 <Field label="Discount type" name="discount_type" required error={errors.discount_type}>
-                  <select id="discount_type" name="discount_type" className="nf-input" value={discountType} aria-invalid={!!errors.discount_type} onChange={(e) => { setDiscountType(e.target.value); setErr("discount_type"); }}>
-                    <option value="">Select…</option>
-                    {DISCOUNT_TYPES.map((t) => <option key={t}>{t}</option>)}
-                  </select>
+                  <Select id="discount_type" name="discount_type" value={discountType} invalid={!!errors.discount_type} options={[...DISCOUNT_TYPES]}
+                    onChange={(v) => { setDiscountType(v); setErr("discount_type"); }} />
                 </Field>
                 <Field label="Discounted plan" name="discount_plan" required error={errors.discount_plan}>
-                  <select id="discount_plan" name="discount_plan" className="nf-input" value={discountPlan} aria-invalid={!!errors.discount_plan} onChange={(e) => { setDiscountPlan(e.target.value as DiscountPlanId); setErr("discount_plan"); }}>
-                    <option value="">Select…</option>
-                    {(Object.keys(DISCOUNT_PLANS) as DiscountPlanId[]).map((k) => <option key={k} value={k}>{DISCOUNT_PLANS[k].label} — {money(DISCOUNT_PLANS[k].price)}/month</option>)}
-                  </select>
+                  <Select id="discount_plan" name="discount_plan" value={discountPlan} invalid={!!errors.discount_plan}
+                    options={(Object.keys(DISCOUNT_PLANS) as DiscountPlanId[]).map((k) => ({ value: k, label: `${DISCOUNT_PLANS[k].label} — ${money(DISCOUNT_PLANS[k].price)}/month` }))}
+                    onChange={(v) => { setDiscountPlan(v as DiscountPlanId); setErr("discount_plan"); }} />
                 </Field>
                 {discountType === "Artisan" ? (
                   <Field className="sm:col-span-2" label="Website, Instagram or portfolio link" name="discount_proof_link" required error={errors.discount_proof_link}>

@@ -12,6 +12,7 @@ import { ACCESS24_PRICE, isOpen, requirements, today } from "@/lib/access24";
 import { Badge, Card, DL, PageHead, fmtDate, fmtDateTime, statusTone } from "@/components/admin/ui";
 import { InsuranceCheck } from "@/components/admin/ai/Panels";
 import { aiEnabled } from "@/lib/ai";
+import Select from "@/components/Select";
 
 export const maxDuration = 60;
 
@@ -221,7 +222,7 @@ export default async function Access24Detail({ params, searchParams }: { params:
             <>
               <Card title="Stage">
                 <form action={setStage} className="flex gap-2">
-                  <select name="status" defaultValue={String(req.status)} className="nf-input !py-1.5 text-sm">{STAGES.map((s) => <option key={s}>{s}</option>)}</select>
+                  <Select name="status" ariaLabel="Stage" size="sm" className="min-w-48" defaultValue={String(req.status)} options={[...STAGES]} />
                   <button className="rounded border border-gray-300 px-3 text-sm">Set</button>
                 </form>
               </Card>

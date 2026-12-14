@@ -1,3 +1,4 @@
+import Select from "@/components/Select";
 // Schema-driven create/edit form used by Leads and Members.
 export type FieldDef = {
   name: string;
@@ -32,10 +33,7 @@ export default function RecordForm({ sections, values = {}, action, submitLabel,
                 <div key={f.name} className={f.span === 2 || f.type === "textarea" ? "sm:col-span-2 lg:col-span-3" : ""}>
                   <label htmlFor={f.name} className={`mb-1 block text-xs font-medium text-gray-600 ${f.required ? "nf-req" : ""}`}>{f.label}</label>
                   {f.type === "select" ? (
-                    <select id={f.name} name={f.name} defaultValue={dv} required={f.required} className={cls}>
-                      <option value="">—</option>
-                      {f.options!.map((o) => typeof o === "string" ? <option key={o}>{o}</option> : <option key={o.value} value={o.value}>{o.label}</option>)}
-                    </select>
+                    <Select id={f.name} name={f.name} defaultValue={dv} required={f.required} size="sm" placeholder="—" options={[{ value: "", label: "—" }, ...f.options!.map((o) => (typeof o === "string" ? { value: o, label: o } : o))]} />
                   ) : f.type === "textarea" ? (
                     <textarea id={f.name} name={f.name} defaultValue={dv} rows={3} className={cls} />
                   ) : (

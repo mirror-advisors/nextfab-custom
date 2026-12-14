@@ -11,6 +11,7 @@ import ConfirmSubmit from "@/components/admin/ConfirmSubmit";
 import CopyLink from "@/components/admin/CopyLink";
 import ZohoSyncCard from "@/components/admin/ZohoSyncCard";
 import { Badge, Card, PageHead, Table, fmtDate, statusTone } from "@/components/admin/ui";
+import Select from "@/components/Select";
 
 async function subStatus(customerId: unknown) {
   if (!stripe || typeof customerId !== "string" || !customerId.startsWith("cus_")) return "No Stripe customer";
@@ -77,10 +78,7 @@ export default async function GroupDetail({ params, searchParams }: { params: Pr
         <Card title="Group contact">
           {can(me, "edit_members") ? (
             <form action={setContact} className="flex gap-2">
-              <select name="contact" aria-label="Group contact" defaultValue={String(g.contact_member_id ?? "")} className="nf-input !py-1.5 text-sm">
-                <option value="">Not set</option>
-                {roster.map((m) => <option key={m.id} value={m.id}>{String(m.first_name)} {String(m.last_name ?? "")}</option>)}
-              </select>
+              <Select name="contact" ariaLabel="Group contact" size="sm" className="min-w-56" defaultValue={String(g.contact_member_id ?? "")} options={[{ value: "", label: "Not set" }, ...roster.map((m) => ({ value: String(m.id), label: `${String(m.first_name)} ${String(m.last_name ?? "")}`.trim() }))]} />
               <button className="rounded border border-gray-300 bg-white px-3 text-sm">Save</button>
             </form>
           ) : <p>{contact ? `${contact.first_name} ${contact.last_name ?? ""}` : "Not set"}</p>}
