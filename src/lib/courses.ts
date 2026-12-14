@@ -23,4 +23,18 @@ export async function sortedGroups() {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** What the form's hint tells members to type if they don't know their Group ID. */
+export const UNASSIGNED_GROUP_ID = "0000";
+
+/** The group a member means by the Group ID they typed ("35" finds "0035"). "0000" is the Unassigned
+ * group staff sort people out of; a copy of Zoho without that number finds it by name. */
+export async function findGroupByCode(input: string): Promise<Row | null> {
+  let code = input.trim().toUpperCase();
+  if (!code) return null;
+  if (/^\d{1,4}$/.test(code)) code = code.padStart(4, "0");
+  const group = await db.findOne("groups", { group_code: code });
+  if (group || code !== UNASSIGNED_GROUP_ID) return group;
+  return (await db.list("groups")).find((g) => String(g.name ?? "").trim().toLowerCase() === "unassigned") ?? null;
+}
+
 export const slugify = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "").slice(0, 60);

@@ -14,7 +14,7 @@ const COPY = {
 };
 
 export default async function SignupPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
-  const { type, groups, courses, initial, alreadyPaid, resume } = await loadSignupPage(await searchParams);
+  const { type, courses, initial, alreadyPaid, resume } = await loadSignupPage(await searchParams);
 
   return (
     <>
@@ -32,7 +32,7 @@ export default async function SignupPage({ searchParams }: { searchParams: Promi
           {alreadyPaid ? (
             <p className="bg-white p-8 text-center shadow-sm">This sign-up is already complete. Welcome to NextFab!</p>
           ) : (
-            <SignupForm type={type} groups={groups} courses={courses} initial={initial} resume={resume} />
+            <SignupForm type={type} courses={courses} initial={initial} resume={resume} />
           )}
         </div>
       </main>

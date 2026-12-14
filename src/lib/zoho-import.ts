@@ -1,6 +1,6 @@
 // One-time copy of Zoho records into the app (no sync links, no writes to Zoho). Used to try
 // the staff console on real data, and as the go-live backfill. Safe to run again: existing
-// rows are found by email (members, leads) or group code (groups) and left as they are.
+// rows are found by email (members, leads) or Group ID (groups) and left as they are.
 //
 // Reads with COQL in pages of 2,000, ordered by Created_Time. Groups first, so members can be
 // placed in their group. Writes are raw (no audit, no push back to Zoho).
@@ -11,8 +11,6 @@ import { existingFields, fromZoho, SELECT, STATUS_FROM_ZOHO } from "./zoho-sync"
 
 type Counts = { read: number; inserted: number; existing: number; failed: number };
 const PAGE = 2000;
-/** Zoho account types that are memberships (the app's "groups"); other accounts are vendors, press, etc. */
-const GROUP_TYPES = ["Group", "Subtenant", "Partnership"];
 
 /** Run `fn` over `items`, `n` at a time. */
 async function pool<T>(items: T[], n: number, fn: (x: T) => Promise<void>) {
@@ -34,8 +32,7 @@ export async function importPreview() {
   for (const [label, q] of [
     ["members", "select COUNT(id) from Contacts where id is not null"],
     ["leads", "select COUNT(id) from Leads where id is not null"],
-    ["groups", `select COUNT(id) from Accounts where Account_Type in (${GROUP_TYPES.map(zoho.coqlValue).join(", ")})`],
-    ["accounts (all types)", "select COUNT(id) from Accounts where id is not null"],
+    ["groups", "select COUNT(id) from Accounts where id is not null"],
   ] as const) {
     const { data } = await zoho.coql(q);
     out[label] = Number(data[0]?.["COUNT(id)"] ?? 0);
@@ -51,14 +48,18 @@ export async function importFromZoho(opts: { members?: boolean; leads?: boolean;
 
   if (opts.groups !== false) {
     const c: Counts = (report.groups = { read: 0, inserted: 0, existing: 0, failed: 0 });
-    const where = `Account_Type in (${GROUP_TYPES.map(zoho.coqlValue).join(", ")})`;
-    for await (const page of pages("Accounts", await existingFields("Accounts", [...SELECT.groups, "Created_Time"]), where)) {
+    // Every Group Account (Space, Subtenant, Partnership, Other, ...): members join any of them by Group ID.
+    for await (const page of pages("Accounts", await existingFields("Accounts", [...SELECT.groups, "Created_Time"]))) {
       for (const rec of page) {
         c.read++;
-        const code = `Z${String(rec.id).slice(-6)}`;
+        const oldCode = `Z${String(rec.id).slice(-6)}`; // what earlier imports used
+        const code = String(rec.Group_Id ?? "").trim() || oldCode;
         try {
-          const existing = await db.findOne("groups", { group_code: code });
-          if (existing) { groupIds.set(String(rec.id), existing.id); c.existing++; continue; }
+          const existing = (await db.findOne("groups", { group_code: code })) ?? (code !== oldCode ? await db.findOne("groups", { group_code: oldCode }) : null);
+          if (existing) {
+            if (existing.group_code !== code) await db.rawUpdate("groups", existing.id, { group_code: code });
+            groupIds.set(String(rec.id), existing.id); c.existing++; continue;
+          }
           const data = await fromZoho("groups", rec, resolve);
           const row = await db.rawInsert("groups", { ...data, group_code: code });
           groupIds.set(String(rec.id), row.id);
