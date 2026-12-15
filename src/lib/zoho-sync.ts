@@ -15,7 +15,7 @@ import { db, DuplicateError, normEmail, readStoredFile, type Row, type Table } f
 import { agreementUrl } from "./agreement-link";
 import { agreementFileName, agreementPdf } from "./agreement-pdf";
 import * as zoho from "./zoho";
-import { ensureMm3Member, mm3Enabled } from "./mm3";
+import { ensureMm3Member, mm3Attempted, mm3Enabled, waitForMm3 } from "./mm3";
 
 export type SyncTable = "members" | "leads" | "groups";
 export const SYNCED: SyncTable[] = ["members", "leads", "groups"];
@@ -320,17 +320,37 @@ async function runAfter(fn: () => Promise<void>) {
 }
 
 /**
- * MM3 is only for members from a paid app sign-up. Zoho's own flow makes the MM3 member when a
- * Contact is created, so older members already have one (or were left without on purpose).
+ * MM3 is only for members from a paid app sign-up. Zoho's own flow made the MM3 member when a
+ * Contact was created, so older members already have one (or were left without on purpose).
+ *
+ * Group members get theirs at sign-up too, while still "Pending Approval" (staff confirming they
+ * belong to the group): the old form gave every new member a number and login straight away, and
+ * NextFab's staff approve in Zoho, not in the app (Dec 2026, the first live group sign-up had no
+ * PKID or login).
  */
-/**
- * A member who joined through the app needs an MM3 member and number once they're Active. That
- * needs their Contact, so it runs after a push; never on the caller's time.
- */
+const MM3_STATUSES = ["Active", "Pending Approval"];
+
+async function mm3Due(row: Row | null): Promise<boolean> {
+  if (!row || row.mmid || !MM3_STATUSES.includes(String(row.membership_status)) || !mm3Enabled()) return false;
+  return joinedThroughApp(String(row.id));
+}
+
+/** A member who joined through the app needs an MM3 member and number. That needs their Contact, so it runs after a push; never on the caller's time. */
 async function queueMm3(table: SyncTable, row: Row, zohoId: string) {
-  if (table !== "members" || row.membership_status !== "Active" || row.mmid || !mm3Enabled()) return;
-  if (!(await joinedThroughApp(String(row.id)))) return;
+  if (table !== "members" || !(await mm3Due(row))) return;
   runAfter(() => ensureMm3Member(row, zohoId).then(() => undefined));
+}
+
+/**
+ * Before a new member's Stage is set (which sends Zoho's welcome email with their login): give
+ * them their MM3 member, or wait for the run already doing it. Goes on either way afterwards;
+ * an MM3 failure is in zoho_state and the sync status, and staff link those by hand.
+ */
+async function mm3BeforeWelcome(memberId: string, zohoId: string) {
+  const member = await db.get("members", memberId).catch(() => null);
+  if (!(await mm3Due(member))) return;
+  const r = await ensureMm3Member(member!, zohoId);
+  if ("skipped" in r && r.skipped === "already running") await waitForMm3(memberId);
 }
 
 async function joinedThroughApp(memberId: string) {
@@ -478,9 +498,14 @@ const detailsComplete = (d: DetailsDone, s: Row) => Boolean(d.fields && d.lead &
  * Form") and Payment_Method. Runs once a sign-up is paid; each part is recorded in zoho_state, so
  * the catch-up only retries what's missing (e.g. files, until the token has the Files scope).
  *
- * This update follows ZOHO_TRIGGERS like the member sync. With "workflow" there, setting the
- * Stage is what runs Zoho's "Send Welcome Email" rule (it fires when a member is edited to meet
- * its condition, so once). Empty ZOHO_TRIGGERS: no Zoho rules run, as before.
+ * Setting the Stage is what sends Zoho's welcome email: NextFab's rule runs when a member is
+ * created or edited to have Stage "Signed Membership Agreement Form" (so once), alerting Member
+ * Services at once and emailing the member their login a few minutes later. So the update that
+ * sets it runs Zoho's workflow rules (whatever ZOHO_TRIGGERS says), and only after the member has
+ * their MM3 login. Checked Dec 2026: the other rules that can run on that edit are the ones
+ * Zoho's own functions set off on every new member anyway; the old form's MM3 rule waits for a
+ * field the app never writes. The Contact itself is created when the form is submitted, before payment, so the
+ * Stage can't go on at creation: people who stop at Checkout would be welcomed too.
  *
  * Deliberately not written: Membership, Discounted_Membership and the add-on Yes/No fields.
  * Zoho's "Stripe Subscription Creation - Live" function bills whatever it finds in those.
@@ -498,6 +523,8 @@ export async function pushSignupDetails(signupId: string): Promise<DetailsDone |
   let zohoId = (await linkFor("members", memberId))?.zoho_id ?? null;
   if (!zohoId) zohoId = (await pushRow("members", memberId)).zohoId ?? null;
   if (!zohoId) return null; // the member push failed; it's retried by the catch-up, and so is this
+  // Outside the push lock: MM3 can take a while, and other pushes for this member wait on that lock.
+  if (!done.fields) await mm3BeforeWelcome(memberId, zohoId);
 
   return withPushLock(`members:${memberId}`, async () => {
     const rec: zoho.ZohoRecord & { id: string } = { id: zohoId! };
@@ -541,7 +568,7 @@ export async function pushSignupDetails(signupId: string): Promise<DetailsDone |
       catch (e) { notes.push(`discount proof: ${(e as Error).message}`); }
     }
     if (Object.keys(rec).length > 1) {
-      const [res] = await zoho.updateRecords("Contacts", [rec]);
+      const [res] = await zoho.updateRecords("Contacts", [rec], rec.Stage ? { trigger: ["workflow"] } : {});
       if (res.ok) done.fields = true;
       else {
         // The files went up but the record didn't take them: upload again next time.
@@ -566,6 +593,16 @@ export async function pushSignupDetails(signupId: string): Promise<DetailsDone |
       const err = email ? await convertMatchingLeads(zohoId!, email).catch((e) => (e as Error).message) : null;
       if (err) notes.push(`lead conversion: ${err}`);
       else done.lead = true;
+      // The first live sign-up that converted a Lead (Dec 2026) ended up without these two on the
+      // Contact; written again afterwards, they stay.
+      const again: zoho.ZohoRecord = {};
+      const link = agreementUrl(signupId);
+      if (link.startsWith("https://")) again.Agreement_Link = link;
+      if (s.signed_at) again.Agreement_Signed_At = zohoDateTime(s.signed_at);
+      if (!err && Object.keys(again).length) {
+        const [r] = await zoho.updateRecords("Contacts", [{ id: zohoId!, ...again }], { trigger: [] });
+        if (!r.ok) notes.push(`agreement fields: ${r.code} ${r.message}`);
+      }
     }
     done.note = notes.join("; ").slice(0, 400) || undefined;
     await setState(key, JSON.stringify(done));
@@ -650,6 +687,25 @@ export async function catchUp(opts: { fullPull?: boolean; limit?: number } = {})
     }
   } catch (e) { warnOnce(e); }
   report.signupDetails = details;
+
+  // Members from an app sign-up whose MM3 member was never asked for (a group member while that
+  // waited for approval, before Dec 2026). Never-asked only: a failed MM3 call is for staff to
+  // check, since a retry could make a second MM3 member.
+  let mm3 = 0;
+  try {
+    if (mm3Enabled()) {
+      const recent = (await db.list("signups", { order: "created_at", ascending: false, limit: 50 })).filter((x) => ["paid", "complete"].includes(String(x.status)) && x.member_id);
+      for (const x of recent) {
+        const memberId = String(x.member_id);
+        const member = await db.get("members", memberId).catch(() => null);
+        const zohoId = (await linkFor("members", memberId))?.zoho_id;
+        if (!zohoId || !(await mm3Due(member)) || (await mm3Attempted(memberId))) continue;
+        const r = await ensureMm3Member(member!, String(zohoId));
+        if (r.ok && "mm3Id" in r) mm3++;
+      }
+    }
+  } catch (e) { warnOnce(e); }
+  report.mm3Created = mm3;
 
   for (const table of SYNCED) {
     const mod = MODULE[table];

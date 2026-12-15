@@ -60,6 +60,20 @@ async function withLock<T>(memberId: string, run: () => Promise<T>): Promise<T |
   }
 }
 
+/** Waits (up to `ms`) for another run's MM3 lock on this member to clear. */
+export async function waitForMm3(memberId: string, ms = 90_000) {
+  const name = `mm3-lock:${memberId}`;
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((r) => setTimeout(r, 1_000))) {
+    const held = await db.findOne("zoho_state", { name }).catch(() => null);
+    if (!held) return;
+  }
+}
+
+/** Whether MM3 has ever been asked about this member (ok or error), from the note each run leaves. */
+export async function mm3Attempted(memberId: string) {
+  return Boolean(await db.findOne("zoho_state", { name: `mm3:${memberId}` }).catch(() => null));
+}
+
 async function remember(memberId: string, value: string) {
   const name = `mm3:${memberId}`;
   const r = await db.findOne("zoho_state", { name }).catch(() => null);
