@@ -7,8 +7,8 @@
 //
 // Sign-in: each staff member has their own password (scrypt hash in staff.password_hash,
 // set by a manager on the Staff page). On a developer's machine only, the shared
-// ADMIN_PASSWORD also works for demo accounts without a password. Google sign-in can
-// replace the password check later; sessions, roles and checks stay the same.
+// ADMIN_PASSWORD also works for demo accounts without a password. Staff can also sign in
+// with their Zoho account (staff-zoho-login.ts); sessions, roles and checks stay the same.
 import { cache } from "react";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -115,13 +115,25 @@ export async function login(email: string, pw: string, ip = "unknown"): Promise<
     : demoLoginAllowed() && sameString(pw, adminPassword());
   if (!row || !ok) return "bad";
   if (row.active === false) return "inactive";
-  const exp = String(Date.now() + SESSION_MS);
-  const v = `${row.id}.${exp}`;
-  (await cookies()).set(COOKIE, `${v}.${sign(v)}`, {
-    httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: SESSION_MS / 1000,
-  });
-  await db.update("staff", row.id, { last_sign_in_at: new Date().toISOString() });
+  await startSession(row.id);
   return "ok";
+}
+
+/** The session cookie for this staff member. Callers check who they are first. */
+export function sessionCookie(staffId: string) {
+  const exp = String(Date.now() + SESSION_MS);
+  const v = `${staffId}.${exp}`;
+  return {
+    name: COOKIE, value: `${v}.${sign(v)}`,
+    options: { httpOnly: true, sameSite: "lax" as const, secure: process.env.NODE_ENV === "production", path: "/", maxAge: SESSION_MS / 1000 },
+  };
+}
+
+/** Signs this staff member in from a server action (sets the session cookie). */
+export async function startSession(staffId: string) {
+  const c = sessionCookie(staffId);
+  (await cookies()).set(c.name, c.value, c.options);
+  await db.update("staff", staffId, { last_sign_in_at: new Date().toISOString() });
 }
 
 export async function logout() {
