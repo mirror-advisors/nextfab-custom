@@ -285,6 +285,13 @@ async function createCheckout(s: Row, member: Row, existingCustomer: string | nu
     }
   }
 
+  // A gift card code on the form: its credit has to be on this customer before the payment page
+  // opens, so Stripe shows it there ("Applied balance"). Only invoices use the credit, so only subscriptions.
+  if (s.gift_code && mode === "subscription") {
+    const { applyGiftCode } = await import("./gift-cards");
+    await applyGiftCode(s.gift_code, customerId, String(s.id));
+  }
+
   const prices = await stripePrices();
   const lineItems = lines.map((l) => {
     const price = l.key ? prices.get(l.key) : undefined;

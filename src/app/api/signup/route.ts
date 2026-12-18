@@ -7,6 +7,7 @@ import { rateLimit, clientIp } from "@/lib/rate-limit";
 import { safeEmbedReturn } from "@/lib/embed-origins";
 import { TERMS_VERSION } from "@/lib/terms";
 import { findGroupByCode } from "@/lib/courses";
+import { checkGiftCode } from "@/lib/gift-cards";
 
 const isUuid = (v: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 async function realFile(f: File | null) {
@@ -17,7 +18,7 @@ async function realFile(f: File | null) {
 export const runtime = "nodejs";
 
 const TEXT_FIELDS = [
-  "plan", "discount_type", "discount_plan", "discount_proof_link", "coupon_code", "group_id", "course_id",
+  "plan", "discount_type", "discount_plan", "discount_proof_link", "coupon_code", "gift_code", "group_id", "course_id",
   "first_name", "last_name", "preferred_name", "email", "confirm_email", "phone", "dob",
   "address_line1", "address_line2", "city", "state", "postal_code", "country",
   "ec_first_name", "ec_last_name", "ec_phone", "agree_terms",
@@ -86,6 +87,14 @@ export async function POST(req: Request) {
     if (!coupon) errors.coupon_code = "Coupon not valid";
   }
 
+  // A gift card's credit only comes off membership invoices (not a course's one-time payment).
+  let giftCode: string | null = null;
+  if (f.gift_code && type === "membership") {
+    const g = await checkGiftCode(f.gift_code, { signupId: existing?.id ?? null, email: f.email });
+    if (g.ok) giftCode = String(g.gift.code);
+    else errors.gift_code = g.error;
+  }
+
   if (Object.keys(errors).length) return NextResponse.json({ ok: false, errors }, { status: 422 });
 
   const quote = computeQuote({
@@ -130,6 +139,8 @@ export async function POST(req: Request) {
     addon_shipping: type === "membership" && !!addons.shipping,
     addon_access24: type === "membership" && !!addons.access24,
     coupon_code: coupon?.code ?? null,
+    // Only written when used, so sign-ups keep working on a database without migration 0012.
+    ...(giftCode || existing?.gift_code ? { gift_code: giftCode } : {}),
     group_id: group?.id ?? null,
     course_id: course?.id ?? null,
     course_name: course?.name ?? null,

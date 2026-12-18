@@ -67,6 +67,11 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
   const [couponMsg, setCouponMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [checking, setChecking] = useState(false);
   const couponLive = useRef(initial.coupon_code ?? "");
+  // A gift card code (memberships only): its credit is taken off on the payment page, not here.
+  const [giftInput, setGiftInput] = useState(initial.gift_code ?? "");
+  const [gift, setGift] = useState<{ code: string; amount: string } | null>(null);
+  const [giftMsg, setGiftMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const giftLive = useRef(initial.gift_code ?? "");
   const [email, setEmail] = useState(initial.email ?? "");
   const [confirmEmail, setConfirmEmail] = useState(initial.email ?? "");
   const [signature, setSignature] = useState("");
@@ -104,6 +109,21 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
     }
   }
 
+  async function applyGift() {
+    const code = giftInput.trim();
+    if (!code) { setGift(null); setGiftMsg(null); return; }
+    setGiftMsg({ ok: true, text: "Checking…" });
+    try {
+      const res = await fetch("/api/gift/check", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ code, email }) });
+      const r = await res.json().catch(() => ({ valid: false, error: "Couldn't check the gift card. Try again." }));
+      if (giftLive.current.trim() !== code) return;
+      if (r.valid) { setGift({ code: r.code, amount: r.amount }); setGiftMsg(null); setErr("gift_code"); }
+      else { setGift(null); setGiftMsg({ ok: false, text: r.error ?? "Gift card not valid" }); }
+    } catch {
+      if (giftLive.current.trim() === code) setGiftMsg({ ok: false, text: "Couldn't check the gift card. Check your connection and try again." });
+    }
+  }
+
   // Coming back to this page with the browser's Back button (Stripe → here): un-stick the button.
   useEffect(() => {
     const onShow = (e: PageTransitionEvent) => { if (e.persisted) setSubmitting(false); };
@@ -114,6 +134,7 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
   // Coming back from the payment page: re-check the coupon that was on the sign-up.
   useEffect(() => {
     if (initial.coupon_code) void applyCoupon();
+    if (initial.gift_code) void applyGift();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -150,6 +171,7 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
     });
     if (couponInput.trim() && !coupon) errs.coupon_code = "Apply a valid coupon or clear the field";
     if (couponLimited) errs.coupon_code = couponText ?? "Coupon not valid";
+    if (type === "membership" && giftInput.trim() && !gift) errs.gift_code = "Apply the gift card code or clear the field";
     setErrors(errs);
     if (Object.keys(errs).length) {
       const first = Object.keys(errs)[0];
@@ -160,6 +182,7 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
       return;
     }
     if (!coupon) fd.delete("coupon_code");
+    if (!gift || type !== "membership") fd.delete("gift_code");
     setSubmitting(true);
     // Phone photos are often 3-8 MB; shrink them so the whole request stays under the host's limit.
     for (const k of ["photo", "discount_proof"]) {
@@ -452,6 +475,23 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
               </div>
               {(couponMsg || couponText || errors.coupon_code) && (
                 <p aria-live="polite" className={`mt-1 text-sm ${couponText && !couponLimited ? "text-nf-ice" : couponMsg?.ok ? "text-nf-ice" : "text-red-300"}`}>{couponMsg?.text ?? couponText ?? errors.coupon_code}</p>
+              )}
+            </div>
+          )}
+
+          {type === "membership" && (
+            <div className="mt-4">
+              <label htmlFor="gift_code" className="text-xs uppercase tracking-widest text-white/60">Gift card</label>
+              <div className="mt-1 flex">
+                <input id="gift_code" name="gift_code" value={giftInput} autoCapitalize="characters" autoComplete="off" className="nf-input !rounded-none text-nf-ink" placeholder="NF-XXXX-XXXX"
+                  onChange={(e) => { setGiftInput(e.target.value); giftLive.current = e.target.value; setGift(null); setGiftMsg(null); }}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void applyGift(); } }} />
+                <button type="button" onClick={applyGift} className="bg-nf-tile px-4 text-sm font-medium hover:bg-nf-sky">Apply</button>
+              </div>
+              {(gift || giftMsg || errors.gift_code) && (
+                <p aria-live="polite" className={`mt-1 text-sm ${gift || giftMsg?.ok ? "text-nf-ice" : "text-red-300"}`}>
+                  {gift ? `Gift card ${gift.code}: ${gift.amount} credit, taken off on the payment page` : giftMsg?.text ?? errors.gift_code}
+                </p>
               )}
             </div>
           )}

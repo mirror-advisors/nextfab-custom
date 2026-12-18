@@ -260,6 +260,10 @@ function warnOnce(e: unknown) {
 async function linkFor(table: SyncTable, rowId: string): Promise<Link | null> {
   try { return (await db.findOne("zoho_links", { tbl: table, row_id: rowId })) as Link | null; } catch (e) { warnOnce(e); return null; }
 }
+/** The Zoho record ID a row is tied to, or null (not pushed yet, or the bookkeeping table is missing). */
+export async function zohoIdFor(table: SyncTable, rowId: string): Promise<string | null> {
+  return (await linkFor(table, rowId))?.zoho_id ?? null;
+}
 async function rowForZoho(table: SyncTable, zohoId: string): Promise<Row | null> {
   try {
     const l = await db.findOne("zoho_links", { tbl: table, zoho_id: zohoId });
@@ -590,7 +594,11 @@ export async function pushSignupDetails(signupId: string): Promise<DetailsDone |
     }
     if (done.fields && !done.lead) {
       const email = normEmail(s.email);
-      const err = email ? await convertMatchingLeads(zohoId!, email).catch((e) => (e as Error).message) : null;
+      let err = email ? await convertMatchingLeads(zohoId!, email).catch((e) => (e as Error).message) : null;
+      // A gift card used with another email: the Lead made for the gift's email is this member too.
+      const gift = !err && s.gift_code ? await db.findOne("gift_cards", { code: String(s.gift_code) }).catch(() => null) : null;
+      const giftEmail = gift && gift.redeemed_signup_id === signupId ? normEmail(gift.recipient_email) : "";
+      if (giftEmail && giftEmail !== email) err = await convertMatchingLeads(zohoId!, giftEmail).catch((e) => (e as Error).message);
       if (err) notes.push(`lead conversion: ${err}`);
       else done.lead = true;
       // The first live sign-up that converted a Lead (Dec 2026) ended up without these two on the
