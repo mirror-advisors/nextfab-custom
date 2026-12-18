@@ -490,9 +490,39 @@ const DISCOUNT_TO_ZOHO: Record<string, string> = {
   Student: "Student or Recent Graduate", Military: "Military or Veteran", Educator: "Educator", Senior: "Senior", "First Responder": "First Responder", Artisan: "Artisan",
 };
 const zohoDateTime = (iso: unknown) => (iso ? new Date(String(iso)).toISOString().replace(/\.\d{3}Z$/, "+00:00") : null);
-type DetailsDone = { fields?: boolean; image?: boolean; photo?: boolean; proof?: boolean; lead?: boolean; pdf?: boolean; note?: string };
+type DetailsDone = { fields?: boolean; image?: boolean; photo?: boolean; proof?: boolean; lead?: boolean; pdf?: boolean; enroll?: boolean; note?: string };
 // `pdf` was added after go-live: sign-ups finished before it get their PDF on the next catch-up.
-const detailsComplete = (d: DetailsDone, s: Row) => Boolean(d.fields && d.lead && (!s.photo_path || (d.image && d.photo)) && (!s.discount_proof_path || d.proof) && (!s.signed_at || d.pdf));
+const detailsComplete = (d: DetailsDone, s: Row) => Boolean(d.fields && d.lead && (!s.photo_path || (d.image && d.photo)) && (!s.discount_proof_path || d.proof) && (!s.signed_at || d.pdf) && (!wantsEnrollEmail(s) || d.enroll));
+
+// ---------- Maker Series: tell staff to enroll the member in QReserve ----------
+// NextFab enrolls Maker Series participants in QReserve by hand (Dec 2026), so each paid course
+// sign-up emails the addresses in MAKER_ENROLL_NOTIFY_TO, through Zoho so it's filed on the member.
+// MAKER_ENROLL_SHEET_URL is their enrollments spreadsheet (kept out of the code). Sent once.
+const enrollTo = () => (process.env.MAKER_ENROLL_NOTIFY_TO ?? "").split(",").map((e) => normEmail(e)).filter((e) => e.includes("@"));
+const wantsEnrollEmail = (s: Row) => s.type === "maker-series" && enrollTo().length > 0 && Boolean(process.env.GIFT_EMAIL_FROM);
+const escHtml = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+async function sendEnrollEmail(s: Row, zohoId: string): Promise<string | null> {
+  const { siteUrl } = await import("./main-site");
+  const course = s.course_id ? await db.get("courses", String(s.course_id)).catch(() => null) : null;
+  const courseName = String(course?.name ?? s.course_name ?? "a Maker Series course");
+  const name = [s.first_name, s.last_name].map((x) => String(x ?? "").trim()).filter(Boolean).join(" ") || String(s.email);
+  const sheet = process.env.MAKER_ENROLL_SHEET_URL;
+  const start = course?.start_date ? new Date(`${String(course.start_date).slice(0, 10)}T12:00:00Z`).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }) : null;
+  const html = `<p>Hi Member Services,</p>
+<p>${escHtml(name)} recently signed up for ${escHtml(courseName)}. Please navigate to their QReserve account, add credits to their spending account, and enroll them in the Maker Series.</p>
+<p>Please remember to update the ${sheet ? `<a href="${escHtml(sheet)}">Maker Series Enrollments spreadsheet</a>` : "Maker Series Enrollments spreadsheet"} as well.</p>
+<p style="color:#555;font-size:13px">Member: ${escHtml(name)} (${escHtml(s.email)})<br>Course: ${escHtml(courseName)}${course?.level ? ` (${escHtml(course.level)})` : ""}${start ? `, starts ${escHtml(start)}` : ""}<br>
+Paid: $${Number(s.total ?? 0).toLocaleString("en-US")}${s.coupon_code ? ` (coupon ${escHtml(s.coupon_code)})` : ""}<br>
+<a href="${escHtml(`${siteUrl()}/admin/signups/${s.id}`)}">Sign-up in the staff console</a></p>`;
+  const r = await zoho.sendMail("Contacts", zohoId, {
+    from: { name: process.env.GIFT_EMAIL_FROM_NAME || "NextFab Member Services", email: String(process.env.GIFT_EMAIL_FROM) },
+    to: enrollTo().map((email) => ({ email })),
+    subject: `${name} Signed up for ${courseName}`,
+    html,
+  });
+  return r.ok ? null : r.message;
+}
 
 /**
  * What the old Zoho form put on the Contact and the member sync doesn't carry: the agreement
@@ -511,8 +541,11 @@ const detailsComplete = (d: DetailsDone, s: Row) => Boolean(d.fields && d.lead &
  * field the app never writes. The Contact itself is created when the form is submitted, before payment, so the
  * Stage can't go on at creation: people who stop at Checkout would be welcomed too.
  *
- * Deliberately not written: Membership, Discounted_Membership and the add-on Yes/No fields.
- * Zoho's "Stripe Subscription Creation - Live" function bills whatever it finds in those.
+ * Not written: Membership and Discounted_Membership. Zoho's "Stripe Subscription Creation - Live"
+ * function bills from the Contact's membership and add-on fields, but only when Stripe calls it,
+ * and live Stripe's endpoints for it are disabled (checked Dec 19 2026); no Members workflow rule
+ * reacts to the add-on Yes/No fields, which the app does write for the new-member email to staff.
+ * Re-check both before ever re-enabling that function.
  */
 export async function pushSignupDetails(signupId: string): Promise<DetailsDone | null> {
   if (!syncEnabled()) return null;
@@ -601,6 +634,11 @@ export async function pushSignupDetails(signupId: string): Promise<DetailsDone |
         await zoho.uploadAttachment("Contacts", zohoId!, { bytes, name: agreementFileName(s), type: "application/pdf" });
         done.pdf = true;
       } catch (e) { notes.push(`agreement pdf: ${(e as Error).message}`); }
+    }
+    if (done.fields && !done.enroll && wantsEnrollEmail(s)) {
+      const err = await sendEnrollEmail(s, zohoId!).catch((e) => (e as Error).message);
+      if (err) notes.push(`enrollment email: ${err}`);
+      else done.enroll = true;
     }
     if (done.fields && !done.lead) {
       const email = normEmail(s.email);
