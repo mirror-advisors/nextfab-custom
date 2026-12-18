@@ -326,7 +326,11 @@ async function createCheckout(s: Row, member: Row, existingCustomer: string | nu
     ...(resolved?.discount ? { discounts: [resolved.discount] } : {}),
     ...(mode === "subscription"
       ? { payment_method_collection: "always" as const, subscription_data: { metadata: meta, description: membershipTypeFor(s) || "NextFab membership" } }
-      : { payment_intent_data: { metadata: meta, description: String(s.course_name ?? "Maker Series course") }, invoice_creation: { enabled: true } }),
+      : {
+        // A Maker Series course includes membership, billed later to this card (maker-trial.ts).
+        payment_intent_data: { metadata: meta, description: String(s.course_name ?? "Maker Series course"), ...(s.type === "maker-series" ? { setup_future_usage: "off_session" as const } : {}) },
+        invoice_creation: { enabled: true },
+      }),
   });
   return { id: session.id, url: session.url!, customerId, expiresAt: session.expires_at ? new Date(session.expires_at * 1000).toISOString() : null };
 }
@@ -349,6 +353,7 @@ export async function markPaid(signupId: string) {
   const paid = await db.update("signups", s.id, { status: "paid", paid_at: new Date().toISOString() });
   await applySignupToMember(paid);
   await splitAfterCheckout(paid);
+  if (paid.type === "maker-series") await makerTrialAfterCheckout(String(paid.id));
   detailsToZoho(String(paid.id));
   return db.get("signups", signupId);
 }
@@ -358,6 +363,18 @@ export async function markPaid(signupId: string) {
 function detailsToZoho(signupId: string) {
   const run = () => import("./zoho-sync").then((m) => m.pushSignupDetails(signupId)).then(() => undefined).catch((e) => console.error("[integration] sign-up details to Zoho", signupId, e));
   import("next/server").then(({ after }) => after(run)).catch(() => void run());
+}
+
+// A Maker Series course's included membership (maker-trial.ts). The webhook runs it again and has
+// Stripe retry on failure, so a failure here is only logged.
+async function makerTrialAfterCheckout(signupId: string) {
+  try {
+    const { startMakerTrial } = await import("./maker-trial");
+    const r = await startMakerTrial(signupId);
+    if ("skipped" in r) console.warn("[integration] Maker Series membership not started:", signupId, r.skipped);
+  } catch (e) {
+    console.error("[integration] Maker Series membership failed; the webhook will retry", signupId, e);
+  }
 }
 
 // After payment, add-ons get subscriptions of their own (member-subs.ts): split off the membership

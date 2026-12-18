@@ -5,6 +5,7 @@ import { onSubscriptionEnded } from "@/lib/requests";
 import { splitAddOns, startMonthlyAddOns } from "@/lib/member-subs";
 import { syncSubscriptionToZoho, RetryLater } from "@/lib/zoho-subscriptions";
 import { fulfilGift } from "@/lib/gift-cards";
+import { startMakerTrial } from "@/lib/maker-trial";
 
 export const runtime = "nodejs";
 
@@ -47,8 +48,19 @@ export async function POST(req: Request) {
     const id = session.metadata?.signup_id;
     const signup = id ? await db.get("signups", id) : null;
     // Only the session this sign-up is waiting for; an old, replaced session must not mark it paid.
-    if (signup && signup.stripe_session_id === session.id && session.payment_status !== "unpaid") await markPaid(id!);
-    else if (signup) console.warn("[webhook] completed session doesn't match the sign-up's current session", session.id, id);
+    if (signup && signup.stripe_session_id === session.id && session.payment_status !== "unpaid") {
+      await markPaid(id!);
+      // A Maker Series course's included membership: retried by Stripe until it exists.
+      if (signup.type === "maker-series") {
+        try {
+          const r = await startMakerTrial(id!);
+          if ("skipped" in r) console.warn("[webhook] Maker Series membership not started:", id, r.skipped);
+        } catch (e) {
+          console.error("[webhook] Maker Series membership", id, e);
+          return NextResponse.json({ received: true, retry: "maker series membership" }, { status: 500 });
+        }
+      }
+    } else if (signup) console.warn("[webhook] completed session doesn't match the sign-up's current session", session.id, id);
   }
 
   const failures: string[] = [];
