@@ -1,12 +1,17 @@
 "use client";
 import { useState } from "react";
 import { Field } from "./fields";
+import { openInTopWindow, scrollToTop } from "@/lib/embed-client";
 import { money } from "@/lib/pricing";
 import { CREDIT_BUNDLE, GIFT_MONTH_CHOICES, GIFT_PLANS, MAX_CREDIT_BUNDLES, bundleAmount, bundleLabel, type GiftPlan } from "@/lib/gift-bundles";
 
 type Errors = Record<string, string>;
 
-export default function GiftForm({ min, max, cancelled }: { min: number; max: number; cancelled?: boolean }) {
+/** Set when the form is in an iframe on nextfab.com (/embed/gift). */
+type EmbedOptions = { returnUrl: string | null };
+
+export default function GiftForm({ min, max, cancelled, embed }: { min: number; max: number; cancelled?: boolean; embed?: EmbedOptions }) {
+  const [payLink, setPayLink] = useState<string | null>(null);
   const [kind, setKind] = useState<"bundle" | "custom">("bundle");
   const [plan, setPlan] = useState<GiftPlan>("month_to_month");
   const [months, setMonths] = useState(1);
@@ -29,13 +34,22 @@ export default function GiftForm({ min, max, cancelled }: { min: number; max: nu
       ? { kind, plan, months: String(bundle.months), credits: String(bundle.credits) }
       : { kind, amount: customAmount };
     fd.forEach((v, k) => { if (!["kind", "plan", "months", "credits", "custom_amount"].includes(k)) body[k] = String(v); });
+    if (embed?.returnUrl) body.embed_return = embed.returnUrl;
     setBusy(true);
     setErrors({});
     try {
       const res = await fetch("/api/gift", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
       const r = await res.json().catch(() => ({ ok: false }));
-      if (r.ok && r.url) { window.location.href = r.url; return; }
+      if (r.ok && r.url) {
+        if (!embed) { window.location.href = r.url; return; }
+        // Stripe won't load inside a frame: open it in the whole tab. If the browser blocks that,
+        // show a link (a fresh click always works).
+        if (await openInTopWindow(r.url)) setTimeout(() => { setPayLink(r.url); setBusy(false); }, 3000);
+        else { setPayLink(r.url); setBusy(false); }
+        return;
+      }
       setErrors(r.errors ?? { _form: "Something went wrong on our side. Please try again." });
+      if (embed) scrollToTop();
     } catch {
       setErrors({ _form: "Network error. Your entries are still here. Please try again." });
     }
@@ -122,7 +136,11 @@ export default function GiftForm({ min, max, cancelled }: { min: number; max: nu
         <input id="giver_email" name="giver_email" type="email" className="nf-input" autoComplete="email" aria-invalid={!!errors.giver_email} />
       </Field>
 
-      <button disabled={busy} className="nf-btn py-3 uppercase tracking-wider sm:col-span-2">{busy ? "Opening payment…" : `Continue to payment${total ? ` · ${money(total)}` : ""}`}</button>
+      {payLink ? (
+        <a href={payLink} target="_top" className="nf-btn py-3 text-center uppercase tracking-wider sm:col-span-2">Continue to secure payment</a>
+      ) : (
+        <button disabled={busy} className="nf-btn py-3 uppercase tracking-wider sm:col-span-2">{busy ? "Opening payment…" : `Continue to payment${total ? ` · ${money(total)}` : ""}`}</button>
+      )}
     </form>
   );
 }
