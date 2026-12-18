@@ -62,6 +62,10 @@ export default function GiftForm({ presets, min, max, cancelled }: { presets: nu
       <Field className="sm:col-span-2" label="Their email" name="recipient_email" required error={errors.recipient_email} hint="The credit waits on their NextFab account under this email. They can also use the gift code with another email.">
         <input id="recipient_email" name="recipient_email" type="email" className="nf-input" autoComplete="off" aria-invalid={!!errors.recipient_email} />
       </Field>
+      <label className="flex items-start gap-3 text-sm sm:col-span-2">
+        <input type="checkbox" name="email_recipient" defaultChecked className="mt-0.5 h-4 w-4 accent-nf-blue" />
+        Email the gift card to them as soon as it&apos;s paid. (Untick to get it yourself and pass it on.)
+      </label>
       <Field className="sm:col-span-2" label="Message (optional)" name="message" error={errors.message} hint={`${msgLen}/300`}>
         <textarea id="message" name="message" rows={3} maxLength={300} className="nf-input" onChange={(e) => setMsgLen(e.target.value.length)} />
       </Field>

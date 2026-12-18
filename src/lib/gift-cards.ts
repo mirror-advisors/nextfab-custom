@@ -57,6 +57,8 @@ export function giftKeyOk(id: string, key: string | undefined) {
 export type GiftInput = {
   amount: number; giver_first_name: string; giver_last_name: string; giver_email: string;
   recipient_first_name: string; recipient_last_name: string; recipient_email: string; message: string;
+  /** Email the gift card to the recipient once paid (otherwise only the giver gets it, to pass on). */
+  email_recipient: boolean;
 };
 const isEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e) && e.length <= 254;
 
@@ -67,6 +69,7 @@ export function validateGift(f: Record<string, string>): { errors: Record<string
     giver_first_name: t("giver_first_name"), giver_last_name: t("giver_last_name"), giver_email: normEmail(f.giver_email),
     recipient_first_name: t("recipient_first_name"), recipient_last_name: t("recipient_last_name"), recipient_email: normEmail(f.recipient_email),
     message: String(f.message ?? "").trim(),
+    email_recipient: f.email_recipient === "on" || f.email_recipient === "1" || f.email_recipient === "true",
   };
   const errors: Record<string, string> = {};
   if (!Number.isInteger(input.amount) || input.amount < GIFT_MIN || input.amount > GIFT_MAX) errors.amount = `Choose a whole-dollar amount from $${GIFT_MIN} to $${GIFT_MAX.toLocaleString("en-US")}`;
@@ -127,6 +130,7 @@ export async function startGiftCheckout(input: GiftInput, origin: string): Promi
     cancel_url: `${origin}/gift?cancelled=1`,
   });
   await db.update("gift_cards", gift.id, { stripe_session_id: session.id });
+  await setEmailState(gift.id, { recipient: input.email_recipient });
   return session.url!;
 }
 
@@ -180,7 +184,7 @@ async function fulfilNow(sessionId: string): Promise<Row | null> {
     member_id: member?.id ?? null, lead_id: leadId,
     ...(member ? { redeemed_at: now, redeemed_customer_id: customerId } : {}),
   });
-  noteInZoho(done, member, leadId);
+  zohoAfterPayment(done, member, leadId);
   return done;
 }
 
@@ -209,8 +213,12 @@ async function recordLead(gift: Row): Promise<string | null> {
   return null;
 }
 
-/** A Note on the Zoho Lead (or the member's Contact) with the gift and the Stripe customer, after the response. */
-function noteInZoho(gift: Row, member: Row | null, leadId: string | null) {
+/**
+ * After the response: on the Zoho Lead (or the member's Contact) a Note with the gift and the Stripe
+ * customer, the Stripe customer in the Lead's Stripe ID field, and the gift card emails (sent by Zoho,
+ * so they're filed on the record). Each email is sent once (zoho_state).
+ */
+function zohoAfterPayment(gift: Row, member: Row | null, leadId: string | null) {
   if (process.env.ZOHO_SYNC !== "1") return;
   const run = async () => {
     const sync = await import("./zoho-sync");
@@ -230,9 +238,81 @@ function noteInZoho(gift: Row, member: Row | null, leadId: string | null) {
     ].filter(Boolean);
     const r = await zoho.addNote(mod, zohoId, `Gift card ${giftAmount(gift)}`, lines.join("\n"));
     if (!r.ok) console.warn("[gift] Zoho note", gift.id, r.code, r.message);
+    // The Lead's Stripe ID (Lead conversion maps it to the Contact's). Only where Zoho has the field.
+    if (mod === "Leads" && (await sync.existingFields("Leads", ["Stripe_ID"])).length) {
+      const [u] = await zoho.updateRecords("Leads", [{ id: zohoId, Stripe_ID: String(gift.recipient_customer_id) }], { trigger: [] });
+      if (!u.ok) console.warn("[gift] Lead Stripe ID", gift.id, u.code, u.message);
+    }
+    await sendGiftEmails(gift, mod, zohoId, Boolean(member));
   };
-  const go = () => run().catch((e) => console.error("[gift] Zoho note", gift.id, e));
+  const go = () => run().catch((e) => console.error("[gift] Zoho", gift.id, e));
   import("next/server").then(({ after }) => after(go)).catch(() => void go());
+}
+
+// ---------- emails (sent through Zoho CRM) ----------
+type EmailState = { recipient: boolean; toRecipient?: string; toGiver?: string; error?: string };
+const emailKey = (id: string) => `gift-email:${id}`;
+export async function emailState(id: string): Promise<EmailState | null> {
+  try {
+    const r = await db.findOne("zoho_state", { name: emailKey(id) });
+    return r ? (JSON.parse(String(r.value)) as EmailState) : null;
+  } catch { return null; }
+}
+async function setEmailState(id: string, v: EmailState) {
+  try {
+    const r = await db.findOne("zoho_state", { name: emailKey(id) });
+    if (r) await db.rawUpdate("zoho_state", r.id, { value: JSON.stringify(v) });
+    else await db.rawInsert("zoho_state", { name: emailKey(id), value: JSON.stringify(v) });
+  } catch (e) { console.warn("[gift] email state", id, (e as Error).message); }
+}
+/** Emails go out when GIFT_EMAIL_FROM is set (an address Zoho lets the app's Zoho user send as). */
+export const giftEmailsOn = () => Boolean(process.env.GIFT_EMAIL_FROM) && process.env.ZOHO_SYNC === "1";
+
+const esc = (v: unknown) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+function card(gift: Row) {
+  return `<div style="border:4px solid #45c0ea;padding:24px;text-align:center;margin:20px 0;font-family:Arial,sans-serif">
+<div style="font-size:12px;letter-spacing:4px;color:#1d9bd1;text-transform:uppercase">NextFab gift card</div>
+<div style="font-size:40px;margin:12px 0">${esc(giftAmount(gift))}</div>
+<div style="font-size:16px">For ${esc(recipientName(gift))}</div><div style="color:#666">From ${esc(giverName(gift))}</div>
+${gift.message ? `<p style="font-style:italic;color:#444;white-space:pre-line">&ldquo;${esc(gift.message)}&rdquo;</p>` : ""}
+<div style="margin-top:16px;font-family:monospace;font-size:22px;letter-spacing:3px">${esc(gift.code)}</div></div>`;
+}
+const FOOT = `<p style="color:#666;font-size:12px">The credit comes off NextFab membership and add-on payments until it's used up. It doesn't cover Maker Series courses. Questions? Reply to this email.</p>`;
+
+async function sendGiftEmails(gift: Row, mod: string, zohoId: string, isMember: boolean) {
+  if (!giftEmailsOn()) return;
+  const zoho = await import("./zoho");
+  const { signupUrl } = await import("./main-site");
+  const from = { name: process.env.GIFT_EMAIL_FROM_NAME || "NextFab Member Services", email: String(process.env.GIFT_EMAIL_FROM) };
+  const st: EmailState = (await emailState(gift.id)) ?? { recipient: false };
+  const signup = signupUrl();
+  const giverFirst = esc(gift.giver_first_name), first = esc(gift.recipient_first_name);
+
+  if (st.recipient && !st.toRecipient) {
+    const how = isMember
+      ? `<p>The credit is already on your NextFab account and comes off your next payments. Nothing to do.</p>`
+      : `<p>To use it, <a href="${esc(signup)}">sign up for a NextFab membership</a> with this email address (${esc(gift.recipient_email)}): the credit comes off your first payment automatically. Signing up with a different email? Enter the code above on the sign-up form.</p>`;
+    const r = await zoho.sendMail(mod, zohoId, {
+      from, to: [{ name: recipientName(gift), email: String(gift.recipient_email) }],
+      subject: `${giverName(gift)} sent you a ${giftAmount(gift)} NextFab gift card`,
+      html: `<p>Hi ${first},</p><p>${esc(giverName(gift))} sent you a ${esc(giftAmount(gift))} gift card toward a NextFab membership.</p>${card(gift)}${how}${FOOT}`,
+    });
+    if (r.ok) st.toRecipient = new Date().toISOString(); else st.error = r.message;
+  }
+  if (!st.toGiver) {
+    const pass = st.recipient
+      ? `<p>We've emailed it to ${first} at ${esc(gift.recipient_email)}.</p>`
+      : `<p>Here it is to print or forward to ${first}. ${isMember ? "They're already a member, so the credit is on their account now." : `They can <a href="${esc(signup)}">sign up</a> with ${esc(gift.recipient_email)}, or enter the code on the sign-up form.`}</p>`;
+    const r = await zoho.sendMail(mod, zohoId, {
+      from, to: [{ name: giverName(gift), email: String(gift.giver_email) }],
+      subject: `Your ${giftAmount(gift)} NextFab gift card for ${recipientName(gift)}`,
+      html: `<p>Hi ${giverFirst},</p><p>Thank you! Your gift card is paid and the credit is waiting for ${first}.</p>${pass}${card(gift)}${FOOT}`,
+    });
+    if (r.ok) st.toGiver = new Date().toISOString(); else st.error = r.message;
+  }
+  if (st.error) console.warn("[gift] email", gift.id, st.error);
+  await setEmailState(gift.id, st);
 }
 
 /** Remaining credit on the recipient's Stripe account, in cents (≥ 0). */

@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import SiteHeader from "@/components/SiteHeader";
 import PrintButton from "@/components/admin/PrintButton";
 import { db } from "@/lib/store";
-import { fulfilGift, giftAmount, giftKeyOk, giverName, recipientName } from "@/lib/gift-cards";
+import { emailState, fulfilGift, giftAmount, giftEmailsOn, giftKeyOk, giverName, recipientName } from "@/lib/gift-cards";
 import { signupUrl } from "@/lib/main-site";
 
 export const dynamic = "force-dynamic";
@@ -19,6 +19,7 @@ export default async function GiftThankYou({ searchParams }: { searchParams: Pro
     gift = (await fulfilGift(String(gift.stripe_session_id)).catch((e) => { console.error("[gift] thank-you", g, e); return null; })) ?? gift;
   }
   const ready = gift.status === "active" || gift.status === "redeemed";
+  const emailed = giftEmailsOn() ? await emailState(gift.id) : null;
   const forName = recipientName(gift);
 
   return (
@@ -32,7 +33,9 @@ export default async function GiftThankYou({ searchParams }: { searchParams: Pro
               <p className="mx-auto mt-3 max-w-xl text-center leading-7 text-gray-600 print:hidden">
                 {gift.status === "redeemed"
                   ? `${forName} is already a member, so the credit is on their account now and comes off their next payments.`
-                  : `The credit is waiting on ${forName}'s NextFab account. Print the gift card below or forward it to them: it has everything they need to sign up.`}
+                  : emailed?.recipient
+                    ? `The credit is waiting on ${forName}'s NextFab account, and we're emailing them the gift card below. You'll get a copy too.`
+                    : `The credit is waiting on ${forName}'s NextFab account. Print the gift card below or forward it to them: it has everything they need to sign up.`}
               </p>
               <section className="mt-10 border-4 border-nf-blue bg-white p-8 text-center shadow-sm print:shadow-none">
                 <p className="text-xs uppercase tracking-[0.3em] text-nf-blue">NextFab gift card</p>
