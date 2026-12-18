@@ -24,6 +24,14 @@ const TEXT_FIELDS = [
   "ec_first_name", "ec_last_name", "ec_phone", "agree_terms",
 ];
 
+// Names typed all lower case or all capitals get proper case ("eleanor blush" -> "Eleanor Blush").
+// Mixed case is left as typed, so "McDonald" or "de la Cruz" stay right.
+const NAME_FIELDS = ["first_name", "last_name", "preferred_name", "ec_first_name", "ec_last_name"];
+function properCase(v: string): string {
+  if (!v || (v !== v.toLowerCase() && v !== v.toUpperCase())) return v;
+  return v.toLowerCase().replace(/(^|[\s\-'’])(\p{L})/gu, (_, sep: string, ch: string) => sep + ch.toUpperCase());
+}
+
 export async function POST(req: Request) {
   if (!rateLimit(`signup:${clientIp(req)}`, 10, 10 * 60_000)) {
     return NextResponse.json({ ok: false, errors: { _form: "Too many attempts. Wait a few minutes and try again." } }, { status: 429 });
@@ -37,6 +45,7 @@ export async function POST(req: Request) {
   const type = parseSignupType(String(form.get("type") ?? ""));
   const f: Record<string, string> = {};
   for (const k of TEXT_FIELDS) f[k] = String(form.get(k) ?? "").trim();
+  for (const k of NAME_FIELDS) f[k] = properCase(f[k]);
   const addons: Partial<Record<AddonId, boolean>> = {
     credits: form.get("addon_credits") === "yes",
     adobe: form.get("addon_adobe") === "yes",
