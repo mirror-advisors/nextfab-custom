@@ -41,7 +41,8 @@ export function startUrl(origin: string) {
     scope: "openid email profile",
     redirect_uri: redirectUri(origin),
     access_type: "online",
-    prompt: "select_account",
+    // No prompt: Zoho rejects "select_account" (only "consent" is accepted), and asking for
+    // consent on every sign-in isn't needed.
     state,
   }).toString();
   return { url: url.toString(), state };
