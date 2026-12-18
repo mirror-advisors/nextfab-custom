@@ -9,7 +9,7 @@ import { db } from "@/lib/store";
 
 // Only these columns go back to the browser when a sign-up is resumed (not IPs, Stripe IDs or file paths).
 const RESUME_FIELDS = [
-  "plan", "discount_type", "discount_plan", "discount_proof_link", "coupon_code", "group_id", "course_id",
+  "plan", "discount_type", "discount_plan", "discount_proof_link", "coupon_code", "gift_code", "group_id", "course_id",
   "first_name", "last_name", "preferred_name", "email", "phone", "dob",
   "address_line1", "address_line2", "city", "state", "postal_code", "country", "ec_first_name", "ec_last_name", "ec_phone",
   "addon_credits", "addon_adobe", "addon_shipping", "addon_access24",

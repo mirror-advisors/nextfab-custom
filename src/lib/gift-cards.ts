@@ -1,0 +1,308 @@
+// Gift cards (Dec 2026). The giver pays once on a Stripe payment page; the amount then sits as
+// a credit on the recipient's Stripe customer ("invoice balance"). Stripe takes that credit off
+// the recipient's next membership invoices, including the first one on the sign-up payment page
+// ("Applied balance"), until it runs out. Checked in test mode: it does NOT apply to one-time
+// payments (Maker Series courses), so gift cards are for memberships and add-ons.
+//
+// A recipient who isn't a member yet becomes a Lead. When they sign up with that email, the
+// sign-up finds the same Stripe customer by email (integration.ts) and converts the Lead, so the
+// credit is waiting on the payment page. With another email they type the gift code on the form
+// and the credit moves to the account they sign up with (applyGiftCode).
+//
+// Fulfilment runs from the thank-you page (after Stripe confirms the payment) and from the
+// webhook as a backstop. Both may run at once, so every Stripe write carries an idempotency key
+// tied to the gift: the credit is applied once however often fulfilGift runs.
+import "server-only";
+import crypto from "node:crypto";
+import { db, normEmail, DuplicateError, type Row } from "./store";
+import { stripe, UserFacingError } from "./integration";
+import { sessionSecret } from "./auth";
+
+export const GIFT_MIN = 25;
+export const GIFT_MAX = 1000;
+export const GIFT_PRESETS = [50, 100, 149, 250];
+const MESSAGE_MAX = 300;
+
+const usd = (cents: number) => `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+export const giftAmount = (g: Row) => usd(Number(g.amount_cents));
+const fullName = (first: unknown, last: unknown) => [first, last].map((x) => String(x ?? "").trim()).filter(Boolean).join(" ");
+export const giverName = (g: Row) => fullName(g.giver_first_name, g.giver_last_name);
+export const recipientName = (g: Row) => fullName(g.recipient_first_name, g.recipient_last_name);
+
+// ---------- codes and links ----------
+// 32 symbols (no 0/O, 1/I) so a code read off a printed card is typed right; 32 divides 256, so no bias.
+const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+function newCode() {
+  const s = [...crypto.randomBytes(8)].map((b) => ALPHABET[b % 32]).join("");
+  return `NF-${s.slice(0, 4)}-${s.slice(4)}`;
+}
+/** "nf-abcd-efgh", "ABCDEFGH", "NF ABCD EFGH" → "NF-ABCD-EFGH"; null if it can't be a gift code. */
+export function normGiftCode(input: unknown): string | null {
+  let raw = String(input ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (raw.length === 10 && raw.startsWith("NF")) raw = raw.slice(2);
+  if (raw.length !== 8 || [...raw].some((c) => !ALPHABET.includes(c))) return null;
+  return `NF-${raw.slice(0, 4)}-${raw.slice(4)}`;
+}
+
+// The thank-you page shows the code, so its link carries an HMAC of the gift ID (as agreement links do).
+const mac = (id: string) => crypto.createHmac("sha256", sessionSecret()).update(`gift:${id}`).digest("base64url");
+export const giftKey = (id: string) => mac(id);
+export function giftKeyOk(id: string, key: string | undefined) {
+  if (!key) return false;
+  const a = Buffer.from(mac(id)), b = Buffer.from(key);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+// ---------- the giver's form ----------
+export type GiftInput = {
+  amount: number; giver_first_name: string; giver_last_name: string; giver_email: string;
+  recipient_first_name: string; recipient_last_name: string; recipient_email: string; message: string;
+};
+const isEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e) && e.length <= 254;
+
+export function validateGift(f: Record<string, string>): { errors: Record<string, string>; input: GiftInput } {
+  const t = (k: string, max = 80) => String(f[k] ?? "").trim().slice(0, max);
+  const input: GiftInput = {
+    amount: Number(String(f.amount ?? "").replace(/[$,\s]/g, "")),
+    giver_first_name: t("giver_first_name"), giver_last_name: t("giver_last_name"), giver_email: normEmail(f.giver_email),
+    recipient_first_name: t("recipient_first_name"), recipient_last_name: t("recipient_last_name"), recipient_email: normEmail(f.recipient_email),
+    message: String(f.message ?? "").trim(),
+  };
+  const errors: Record<string, string> = {};
+  if (!Number.isInteger(input.amount) || input.amount < GIFT_MIN || input.amount > GIFT_MAX) errors.amount = `Choose a whole-dollar amount from $${GIFT_MIN} to $${GIFT_MAX.toLocaleString("en-US")}`;
+  if (!input.giver_first_name) errors.giver_first_name = "Your first name is required";
+  if (!isEmail(input.giver_email)) errors.giver_email = "Enter a valid email";
+  if (!input.recipient_first_name) errors.recipient_first_name = "Their first name is required";
+  if (!isEmail(input.recipient_email)) errors.recipient_email = "Enter a valid email";
+  if (input.message.length > MESSAGE_MAX) errors.message = `Keep the message under ${MESSAGE_MAX} characters`;
+  return { errors, input };
+}
+
+// One Stripe customer per email: the sign-up takes the newest customer with the member's email,
+// so a second customer for the same person would hide the credit from it.
+async function existingCustomer(email: string): Promise<string | null> {
+  const member = await db.findOne("members", { email });
+  const fromMember = member?.stripe_customer_id ? String(member.stripe_customer_id) : "";
+  if (fromMember && !fromMember.startsWith("mock_")) return fromMember;
+  const found = await stripe!.customers.list({ email, limit: 1 });
+  return found.data[0]?.id ?? null;
+}
+
+/** Saves the gift (pending) and returns the Stripe payment page for the giver. */
+export async function startGiftCheckout(input: GiftInput, origin: string): Promise<string> {
+  if (!stripe) throw new UserFacingError("Gift cards aren't available right now. Please contact Member Services.");
+  const giverCustomer = (await existingCustomer(input.giver_email)) ?? (await stripe.customers.create({
+    email: input.giver_email, name: fullName(input.giver_first_name, input.giver_last_name), metadata: { nf_gift_giver: "1" },
+  })).id;
+
+  let gift: Row | null = null;
+  for (let i = 0; !gift && i < 5; i++) {
+    try {
+      gift = await db.insert("gift_cards", {
+        code: newCode(), amount_cents: input.amount * 100, status: "pending",
+        giver_first_name: input.giver_first_name, giver_last_name: input.giver_last_name || null, giver_email: input.giver_email,
+        recipient_first_name: input.recipient_first_name, recipient_last_name: input.recipient_last_name || null, recipient_email: input.recipient_email,
+        message: input.message || null, giver_customer_id: giverCustomer,
+      });
+    } catch (e) {
+      if (!(e instanceof DuplicateError)) throw e; // a code clash: draw another
+    }
+  }
+  if (!gift) throw new Error("Couldn't create a unique gift code");
+
+  const meta = { gift_id: gift.id, nf_kind: "gift_card" };
+  const forWhom = `Gift card for ${fullName(input.recipient_first_name, input.recipient_last_name)}`;
+  const session = await stripe.checkout.sessions.create({
+    mode: "payment",
+    customer: giverCustomer,
+    client_reference_id: gift.id,
+    metadata: meta,
+    // The credit only applies to invoices in the same currency; never let Stripe convert.
+    adaptive_pricing: { enabled: false },
+    line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: input.amount * 100, product_data: { name: "NextFab gift card", description: forWhom } } }],
+    payment_intent_data: { description: forWhom, metadata: meta },
+    invoice_creation: { enabled: true, invoice_data: { description: forWhom, metadata: meta } },
+    // Back to the deployment that started it (a preview must not send the giver to the live site).
+    success_url: `${origin}/gift/thank-you?g=${gift.id}&k=${giftKey(gift.id)}&session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${origin}/gift?cancelled=1`,
+  });
+  await db.update("gift_cards", gift.id, { stripe_session_id: session.id });
+  return session.url!;
+}
+
+// ---------- after payment ----------
+const running = new Map<string, Promise<Row | null>>();
+
+/** Puts a paid gift's credit on the recipient's account (once) and records the Lead. Safe to repeat. */
+export function fulfilGift(sessionId: string): Promise<Row | null> {
+  const now = running.get(sessionId);
+  if (now) return now;
+  const p = fulfilNow(sessionId).finally(() => running.delete(sessionId));
+  running.set(sessionId, p);
+  return p;
+}
+
+async function fulfilNow(sessionId: string): Promise<Row | null> {
+  if (!stripe) return null;
+  const gift = await db.findOne("gift_cards", { stripe_session_id: sessionId });
+  if (!gift || gift.status !== "pending") return gift;
+  const session = await stripe.checkout.sessions.retrieve(sessionId);
+  // Bank debits complete later (checkout.session.async_payment_succeeded): credit only real money.
+  if (session.status !== "complete" || session.payment_status !== "paid" || session.metadata?.gift_id !== gift.id) return gift;
+  const cents = Number(gift.amount_cents);
+  if (session.amount_total !== cents) {
+    console.error("[gift] paid amount doesn't match the gift; not credited", gift.id, session.amount_total, cents);
+    return gift;
+  }
+
+  const email = String(gift.recipient_email);
+  const member = await db.findOne("members", { email });
+  const customerId = (await existingCustomer(email)) ?? (await stripe.customers.create(
+    { email, name: recipientName(gift), metadata: { nf_gift_recipient: gift.id } },
+    { idempotencyKey: `gift-recipient:${gift.id}` },
+  )).id;
+  const txn = await stripe.customers.createBalanceTransaction(customerId, {
+    amount: -cents, currency: "usd",
+    description: `Gift card ${gift.code} from ${giverName(gift)}`,
+    metadata: { gift_id: gift.id, gift_code: String(gift.code) },
+  }, { idempotencyKey: `gift-credit:${gift.id}` });
+
+  // Not a member yet: a Lead, so staff can follow up and the sign-up converts it.
+  let leadId: string | null = null;
+  if (!member) leadId = await recordLead(gift);
+
+  const now = new Date().toISOString();
+  const done = await db.update("gift_cards", gift.id, {
+    // An existing member already has the credit on their account: nothing left to redeem, and the
+    // code can't move it to someone else.
+    status: member ? "redeemed" : "active",
+    paid_at: now, recipient_customer_id: customerId, credit_txn_id: txn.id,
+    member_id: member?.id ?? null, lead_id: leadId,
+    ...(member ? { redeemed_at: now, redeemed_customer_id: customerId } : {}),
+  });
+  noteInZoho(done, member, leadId);
+  return done;
+}
+
+async function recordLead(gift: Row): Promise<string | null> {
+  const email = String(gift.recipient_email);
+  const line = `Gift card ${gift.code} (${giftAmount(gift)}) from ${giverName(gift)} <${gift.giver_email}>.`;
+  for (let i = 0; i < 2; i++) {
+    const existing = await db.findOne("leads", { email });
+    if (existing) {
+      if (!String(existing.notes ?? "").includes(String(gift.code))) {
+        await db.update("leads", existing.id, { notes: [existing.notes, line].filter(Boolean).join("\n---\n") });
+      }
+      return existing.id;
+    }
+    try {
+      const lead = await db.insert("leads", {
+        first_name: gift.recipient_first_name, last_name: gift.recipient_last_name || null, email,
+        lead_source: "Gift Card", lead_status: "New", lead_owner: "Member Services",
+        lead_date: new Date().toISOString().slice(0, 10), notes: line,
+      });
+      return lead.id;
+    } catch (e) {
+      if (!(e instanceof DuplicateError)) throw e; // made at the same moment by the other run: use it
+    }
+  }
+  return null;
+}
+
+/** A Note on the Zoho Lead (or the member's Contact) with the gift and the Stripe customer, after the response. */
+function noteInZoho(gift: Row, member: Row | null, leadId: string | null) {
+  if (process.env.ZOHO_SYNC !== "1") return;
+  const run = async () => {
+    const sync = await import("./zoho-sync");
+    const zoho = await import("./zoho");
+    let mod = "Contacts", zohoId: string | null = null;
+    if (member) zohoId = await sync.zohoIdFor("members", member.id);
+    else if (leadId) {
+      mod = "Leads";
+      zohoId = (await sync.zohoIdFor("leads", leadId)) ?? (await sync.pushRow("leads", leadId)).zohoId ?? null;
+    }
+    if (!zohoId) { console.warn("[gift] no Zoho record for the note", gift.id); return; }
+    const lines = [
+      `${giftAmount(gift)} gift card from ${giverName(gift)} (${gift.giver_email}), code ${gift.code}.`,
+      `The credit is on Stripe customer ${gift.recipient_customer_id}${member ? ", their member account" : ""}. Stripe takes it off membership and add-on invoices until it runs out; it doesn't cover Maker Series courses.`,
+      member ? "" : `When ${gift.recipient_first_name} signs up with ${gift.recipient_email}, the sign-up uses this Stripe customer and converts this Lead. With another email, they enter the code on the sign-up form.`,
+      gift.message ? `Message: ${gift.message}` : "",
+    ].filter(Boolean);
+    const r = await zoho.addNote(mod, zohoId, `Gift card ${giftAmount(gift)}`, lines.join("\n"));
+    if (!r.ok) console.warn("[gift] Zoho note", gift.id, r.code, r.message);
+  };
+  const go = () => run().catch((e) => console.error("[gift] Zoho note", gift.id, e));
+  import("next/server").then(({ after }) => after(go)).catch(() => void go());
+}
+
+/** Remaining credit on the recipient's Stripe account, in cents (≥ 0). */
+export async function remainingCredit(customerId: string): Promise<number | null> {
+  if (!stripe || !customerId) return null;
+  const c = await stripe.customers.retrieve(customerId);
+  if ("deleted" in c && c.deleted) return null;
+  return Math.max(0, -Number((c as { balance?: number }).balance ?? 0));
+}
+
+// ---------- the code on the sign-up form ----------
+export type GiftCheck = { ok: true; gift: Row } | { ok: false; error: string };
+
+/**
+ * Can this code be used on this sign-up? Also yes when the same person comes back: the sign-up
+ * that used it (re-submitted), or a new sign-up with the email that used it or that it was for.
+ */
+export async function checkGiftCode(input: unknown, opts: { signupId?: string | null; email?: string | null } = {}): Promise<GiftCheck> {
+  const code = normGiftCode(input);
+  const gift = code ? await db.findOne("gift_cards", { code }) : null;
+  if (!gift) return { ok: false, error: "We don't recognise that gift card code" };
+  if (gift.status === "pending") return { ok: false, error: "This gift card isn't paid yet" };
+  if (gift.status !== "active" && gift.status !== "redeemed") return { ok: false, error: "This gift card can't be used" };
+  const claimed = Boolean(gift.redeemed_signup_id || gift.redeemed_customer_id);
+  if (gift.status === "active" && !claimed) return { ok: true, gift };
+  if (opts.signupId && gift.redeemed_signup_id === opts.signupId) return { ok: true, gift };
+  const email = opts.email ? normEmail(opts.email) : "";
+  if (email) {
+    const by = gift.redeemed_signup_id ? await db.get("signups", String(gift.redeemed_signup_id)).catch(() => null) : null;
+    const usedBy = by ? normEmail(by.email) : gift.redeemed_customer_id === gift.recipient_customer_id ? String(gift.recipient_email) : "";
+    if (usedBy === email) return { ok: true, gift };
+  }
+  return { ok: false, error: "This gift card has already been used" };
+}
+
+/**
+ * The member typed a gift code: make sure the credit is on the Stripe customer this sign-up pays
+ * with, before the payment page opens (Stripe then shows it as "Applied balance"). When they sign
+ * up with the gift's email it's there already; otherwise what's left of it moves across.
+ * The move is claimed on the gift first (customer + amount), so a retry repeats the same two
+ * Stripe writes under the same idempotency keys instead of moving the credit twice.
+ */
+export async function applyGiftCode(input: unknown, customerId: string, signupId: string): Promise<void> {
+  if (!stripe) return;
+  const signup = await db.get("signups", signupId);
+  const check = await checkGiftCode(input, { signupId, email: signup ? String(signup.email) : null });
+  if (!check.ok) throw new UserFacingError(`${check.error}. Clear the gift card field to continue, or contact Member Services.`);
+  let gift = check.gift;
+  if (gift.status === "redeemed") return; // used by this person already: the credit is on their account
+  const from = String(gift.recipient_customer_id ?? "");
+  if (!from) throw new UserFacingError("This gift card isn't ready yet. Please contact Member Services.");
+
+  if (from !== customerId) {
+    if (gift.redeemed_customer_id && gift.redeemed_customer_id !== customerId) throw new UserFacingError("This gift card has already been used. Contact Member Services.");
+    if (gift.moved_cents === null || gift.moved_cents === undefined) {
+      const left = (await remainingCredit(from)) ?? 0;
+      gift = await db.update("gift_cards", gift.id, { redeemed_customer_id: customerId, redeemed_signup_id: signupId, moved_cents: Math.min(left, Number(gift.amount_cents)) });
+    }
+    const cents = Number(gift.moved_cents);
+    if (cents > 0) {
+      const meta = { gift_id: gift.id, gift_code: String(gift.code) };
+      await stripe.customers.createBalanceTransaction(from, {
+        amount: cents, currency: "usd", description: `Gift card ${gift.code} moved to the account it was used on (${customerId})`, metadata: meta,
+      }, { idempotencyKey: `gift-move-out:${gift.id}` });
+      await stripe.customers.createBalanceTransaction(customerId, {
+        amount: -cents, currency: "usd", description: `Gift card ${gift.code} from ${giverName(gift)}`, metadata: meta,
+      }, { idempotencyKey: `gift-move-in:${gift.id}` });
+    }
+  }
+  await db.update("gift_cards", gift.id, {
+    status: "redeemed", redeemed_at: new Date().toISOString(), redeemed_signup_id: signupId, redeemed_customer_id: customerId,
+  });
+}

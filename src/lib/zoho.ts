@@ -288,6 +288,14 @@ export async function convertLeadInto(leadId: string, contactId: string, overwri
   return { ok: false, message: `${r?.code ?? "NO_RESPONSE"}: ${r?.message ?? "no result from Zoho"}` };
 }
 
+/** A Note on a record (Notes related list): free text staff see on the record, no layout field needed. */
+export async function addNote(module: string, id: string, title: string, content: string): Promise<WriteResult> {
+  if (!/^\d+$/.test(id)) throw new ZohoError(`Not a Zoho record ID: ${id}`);
+  await assertWritable();
+  const res = await zohoFetch<WriteResponse>(`/${module}/${id}/Notes`, { method: "POST", body: { data: [{ Note_Title: title.slice(0, 120), Note_Content: content.slice(0, 30000) }] } });
+  return results(res, 1)[0];
+}
+
 export async function getRecord(module: string, id: string): Promise<ZohoRecord | null> {
   if (!/^\d+$/.test(id)) throw new ZohoError(`Not a Zoho record ID: ${id}`);
   const res = await zohoFetch<{ data?: ZohoRecord[] }>(`/${module}/${id}`);

@@ -29,7 +29,8 @@ export type Table =
   | "site_banner"
   | "zoho_token"
   | "zoho_links"
-  | "zoho_state";
+  | "zoho_state"
+  | "gift_cards";
 
 type ListOpts = { eq?: Record<string, unknown>; order?: string; ascending?: boolean; limit?: number };
 

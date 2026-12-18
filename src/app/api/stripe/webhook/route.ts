@@ -4,6 +4,7 @@ import { db } from "@/lib/store";
 import { onSubscriptionEnded } from "@/lib/requests";
 import { splitAddOns, startMonthlyAddOns } from "@/lib/member-subs";
 import { syncSubscriptionToZoho, RetryLater } from "@/lib/zoho-subscriptions";
+import { fulfilGift } from "@/lib/gift-cards";
 
 export const runtime = "nodejs";
 
@@ -33,6 +34,16 @@ export async function POST(req: Request) {
   // Card payments complete at once; bank debits complete later (async_payment_succeeded).
   if (event.type === "checkout.session.completed" || event.type === "checkout.session.async_payment_succeeded") {
     const session = event.data.object;
+    // A gift card: put the credit on the recipient's account (once; the thank-you page does it too).
+    if (session.metadata?.gift_id) {
+      try {
+        await fulfilGift(session.id);
+      } catch (e) {
+        console.error("[webhook] gift card", session.id, e);
+        return NextResponse.json({ received: true, retry: "gift card" }, { status: 500 });
+      }
+      return NextResponse.json({ received: true });
+    }
     const id = session.metadata?.signup_id;
     const signup = id ? await db.get("signups", id) : null;
     // Only the session this sign-up is waiting for; an old, replaced session must not mark it paid.

@@ -19,6 +19,7 @@ const NAV: [string, string, Perm | null][] = [
   ["Payments", "/admin/payments", "view_payments"],
   ["Requests", "/admin/requests", "approve_requests"],
   ["Coupons", "/admin/coupons", "coupons"],
+  ["Gift cards", "/admin/gift-cards", "view_payments"],
   ["Leads", "/admin/leads", "view_members"],
   ["Groups", "/admin/groups", "view_members"],
   ["24-Hour Access", "/admin/access24", "view_members"],
