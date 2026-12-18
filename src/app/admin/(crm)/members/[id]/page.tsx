@@ -21,6 +21,8 @@ import ZohoSyncCard from "@/components/admin/ZohoSyncCard";
 import { MemberBriefPanel, PhotoCheck } from "@/components/admin/ai/Panels";
 import { memberFacts, closedDiscountChecks } from "@/lib/ai-features";
 import { ago, signupState } from "@/lib/unpaid";
+import { addSubscription, billingCatalog, cancelScheduled, describeSubscription, endSubscription, keepSubscription, subscriptionRows } from "@/lib/admin-subscriptions";
+import AddSubscriptionForm from "@/components/admin/AddSubscriptionForm";
 
 // AI panels stream in after the page; give them time to answer.
 export const maxDuration = 60;
@@ -42,7 +44,8 @@ export default async function MemberDetail({ params, searchParams }: { params: P
   const fullName = `${m.first_name} ${m.last_name ?? ""}`.trim();
   const customerId = String(m.stripe_customer_id ?? "");
   const sections = memberSections(groupList);
-  const [signups, history, juniors, photo, access24, log, group, billing, refundRequests, requests] = await Promise.all([
+  const canBill = can(me, "manage_billing");
+  const [signups, history, juniors, photo, access24, log, group, billing, refundRequests, requests, subRows, catalog] = await Promise.all([
     db.list("signups", { eq: { member_id: id } }),
     db.list("lead_status_history", { eq: { member_id: id }, order: "created_at", ascending: true }),
     db.list("junior_members", { eq: { parent_member_id: id } }),
@@ -53,6 +56,8 @@ export default async function MemberDetail({ params, searchParams }: { params: P
     customerBilling(customerId).catch((err) => ({ error: (err as Error).message })),
     db.list("inbox_state", { eq: { kind: "refund_request", status: "open" } }),
     db.list("member_requests", { eq: { member_id: id } }),
+    subscriptionRows(customerId).catch((err) => ({ error: (err as Error).message })),
+    canBill && customerId.startsWith("cus_") ? billingCatalog().catch(() => []) : [],
   ]);
   const bill = billing && !("error" in billing) ? billing : null;
   const billErr = billing && "error" in billing ? billing.error : null;
@@ -170,6 +175,73 @@ export default async function MemberDetail({ params, searchParams }: { params: P
     redirect(`${back}?ok=${encodeURIComponent(`Refunded ${money(amount)}.`)}`);
   }
 
+  // ---------- subscriptions (what staff otherwise do in the Stripe dashboard) ----------
+  async function addSub(fd: FormData) {
+    "use server";
+    const staff = await requireStaff("manage_billing");
+    const price = String(fd.get("price") ?? "");
+    let res;
+    try {
+      res = await addSubscription({
+        customerId, memberId: id, staffName: staff.name,
+        productId: String(fd.get("product") ?? ""),
+        priceId: price === "custom" ? null : price || null,
+        customAmount: price === "custom" ? Number(fd.get("custom_amount")) : null,
+        customInterval: fd.get("custom_interval") === "year" ? "year" : "month",
+        quantity: Number(fd.get("quantity") ?? 1),
+        start: (["now", "next", "date"].includes(String(fd.get("start"))) ? String(fd.get("start")) : "now") as "now" | "next" | "date",
+        day: String(fd.get("day") ?? ""),
+        idem: String(fd.get("idem")),
+      });
+    } catch (err) {
+      failTo(back, (err as Error).message);
+    }
+    await audit(staff, { action: res.startsAt ? "subscription.schedule" : "subscription.add", summary: res.summary, target_type: "subscription", target_id: res.id, member_id: id, amount: res.amount, stripe_id: res.id });
+    redirect(`${back}?ok=${encodeURIComponent(`${res.summary}. Zoho will show it ${res.startsAt ? "once it starts" : "in a minute"}.`)}`);
+  }
+
+  async function endSub(when: "now" | "period_end", fd: FormData) {
+    "use server";
+    const staff = await requireStaff("manage_billing");
+    const sub = String(fd.get("sub"));
+    let label = "";
+    let ends: string | null = null;
+    try {
+      label = await describeSubscription(customerId, sub);
+      ({ ends } = await endSubscription(customerId, sub, when));
+    } catch (err) {
+      failTo(back, (err as Error).message);
+    }
+    const summary = when === "now" ? `Ended ${label} now` : `Set ${label} to end ${fmtDate(ends)}`;
+    await audit(staff, { action: when === "now" ? "subscription.cancel" : "subscription.cancel_at_period_end", summary, target_type: "subscription", target_id: sub, member_id: id, stripe_id: sub });
+    redirect(`${back}?ok=${encodeURIComponent(`${summary}.`)}`);
+  }
+
+  async function keepSub(fd: FormData) {
+    "use server";
+    const staff = await requireStaff("manage_billing");
+    const sub = String(fd.get("sub"));
+    let label = "";
+    try {
+      label = await describeSubscription(customerId, sub);
+      await keepSubscription(customerId, sub);
+    } catch (err) {
+      failTo(back, (err as Error).message);
+    }
+    await audit(staff, { action: "subscription.keep", summary: `Took back the cancellation of ${label}: it keeps renewing`, target_type: "subscription", target_id: sub, member_id: id, stripe_id: sub });
+    redirect(`${back}?ok=${encodeURIComponent(`${label} keeps renewing.`)}`);
+  }
+
+  async function cancelSched(fd: FormData) {
+    "use server";
+    const staff = await requireStaff("manage_billing");
+    const sched = String(fd.get("sub"));
+    const label = String(fd.get("label") ?? "subscription");
+    try { await cancelScheduled(customerId, sched); } catch (err) { failTo(back, (err as Error).message); }
+    await audit(staff, { action: "subscription.unschedule", summary: `Called off the scheduled ${label}`, target_type: "subscription", target_id: sched, member_id: id, stripe_id: sched });
+    redirect(`${back}?ok=${encodeURIComponent(`Scheduled ${label} called off. Nothing was charged.`)}`);
+  }
+
   async function approveRefund(fd: FormData) { "use server"; await decideRefund("approve", fd); }
   async function rejectRefund(fd: FormData) { "use server"; await decideRefund("reject", fd); }
   async function decideRefund(op: "approve" | "reject", fd: FormData) {
@@ -197,6 +269,13 @@ export default async function MemberDetail({ params, searchParams }: { params: P
 
   // ---------- view ----------
   const idem = () => crypto.randomUUID();
+  const subs = Array.isArray(subRows) ? subRows : [];
+  const subsErr = !Array.isArray(subRows) ? subRows.error : null;
+  const renewing = subs.filter((r) => r.kind === "subscription" && r.status === "active" && !r.endsAt && r.date).map((r) => r.date!);
+  const nextBilling = renewing.length ? renewing.reduce((a, b) => (b < a ? b : a)) : null;
+  const subLabel = (r: (typeof subs)[number]) => r.items.map((i) => i.label).join(" + ");
+  const endSubNow = endSub.bind(null, "now");
+  const endSubLater = endSub.bind(null, "period_end");
   const timeline = [
     ...signups.map((s) => ({ at: String(s.created_at), text: `Signed ${String(s.type).replace("-", " ")} agreement · ${money(Number(s.total ?? 0))}${s.coupon_code ? ` with ${s.coupon_code}` : ""} · ${String(s.status).replace("_", " ")}`, who: "Member" })),
     ...log.map((a) => ({ at: String(a.created_at), text: String(a.summary), who: String(a.staff_name ?? "Staff") })),
@@ -334,6 +413,54 @@ export default async function MemberDetail({ params, searchParams }: { params: P
           </Card>
         </div>
       </div>
+
+      {customerId.startsWith("cus_") && (
+        <section className="mt-6 rounded-lg border border-gray-200 bg-white">
+          <h2 className="border-b px-5 py-3 text-sm font-semibold uppercase tracking-wider text-gray-500">Subscriptions</h2>
+          {subsErr && <p className="px-5 py-3 text-sm text-red-700">Couldn&apos;t load subscriptions: {subsErr}</p>}
+          <ul className="divide-y divide-gray-100">
+            {subs.map((r) => (
+              <li key={r.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3 text-sm">
+                <div className="min-w-0 flex-1">
+                  {r.items.map((i) => <p key={i.label}><span className="font-medium">{i.label}</span> <span className="text-gray-500">· {money(i.amount)} / {i.interval}</span></p>)}
+                  <p className="text-xs text-gray-500">
+                    {r.kind === "scheduled" ? `Starts ${fmtDate(r.date)}` : r.endsAt ? `Ends ${fmtDate(r.endsAt)}` : r.date ? `Renews ${fmtDate(r.date)}` : ""}
+                    {r.membership && " · membership"}
+                    {r.addedBy && ` · added by ${r.addedBy}`}
+                  </p>
+                </div>
+                <Badge tone={r.kind === "scheduled" ? "amber" : r.status === "active" ? (r.endsAt ? "amber" : "green") : r.status === "past_due" || r.status === "unpaid" ? "red" : "gray"}>{r.kind === "scheduled" ? "scheduled" : r.endsAt ? "ending" : r.status.replace("_", " ")}</Badge>
+                <a href={stripeDashboardUrl(r.kind === "scheduled" ? `subscription_schedules/${r.id}` : `subscriptions/${r.id}`)} target="_blank" className="text-xs text-nf-blue underline">Stripe ↗</a>
+                {canBill && (
+                  <form className="flex flex-wrap items-center gap-2">
+                    <input type="hidden" name="sub" value={r.id} />
+                    <input type="hidden" name="label" value={subLabel(r)} />
+                    {r.kind === "scheduled" ? (
+                      <ConfirmSubmit formAction={cancelSched} label="Call off" confirm={`Call off ${subLabel(r)} (nothing has been charged)`} />
+                    ) : r.endsAt ? (
+                      <ConfirmSubmit formAction={keepSub} tone="primary" label="Keep renewing" confirm={`Keep ${subLabel(r)} renewing`} />
+                    ) : (
+                      <>
+                        {r.date && <ConfirmSubmit formAction={endSubLater} label="End at period end" confirm={`End ${subLabel(r)} on ${fmtDate(r.date)}${r.membership ? ". If it's their only membership, they become Cancelled then" : ""}`} />}
+                        <ConfirmSubmit formAction={endSubNow} label="End now" confirm={`End ${subLabel(r)} today, with no refund for the rest of the period${r.membership ? ". If it's their only membership, they become Cancelled" : ""}`} />
+                      </>
+                    )}
+                  </form>
+                )}
+              </li>
+            ))}
+            {!subs.length && !subsErr && <li className="px-5 py-3 text-sm text-gray-400">No subscriptions.</li>}
+          </ul>
+          {canBill && (
+            <details className="border-t px-5 py-3" open={false}>
+              <summary className="cursor-pointer text-sm text-nf-blue">Add a subscription…</summary>
+              <div className="mt-3 max-w-lg">
+                <AddSubscriptionForm action={addSub} catalog={catalog} idem={idem()} hasCard={Boolean(bill?.card)} nextBilling={nextBilling} memberName={fullName} />
+              </div>
+            </details>
+          )}
+        </section>
+      )}
 
       {bill && bill.invoices.length > 0 && (
         <section className="mt-6 rounded-lg border border-gray-200 bg-white">
