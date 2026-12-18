@@ -97,39 +97,65 @@ export default async function StaffPage({ searchParams }: { searchParams: Promis
           <p className="mt-2 text-xs text-gray-500">The audit log can&apos;t be edited or deleted from the console.</p>
         </>
       ) : (
-        <div className="grid gap-6 xl:grid-cols-[1fr_320px]">
-          <Table head={["Name", "Role", "Refund limit", "Active", "Last sign-in", ""]}>
-            {staff.map((s) => (
-              <tr key={s.id} className="hover:bg-gray-50">
-                <td className="px-4 py-3"><p className="font-medium">{String(s.name)}{s.id === me.id ? " (you)" : ""}</p><p className="text-xs text-gray-500">{String(s.email)}</p></td>
-                <td className="px-4 py-3" colSpan={5}>
-                  <form action={update} className="flex flex-wrap items-center gap-3">
-                    <input type="hidden" name="id" value={s.id} />
-                    <Select name="role" ariaLabel={`Role for ${s.name}`} defaultValue={String(s.role)} size="sm" className="w-40" options={ROLE_KEYS.map((r) => ({ value: r, label: ROLES[r] }))} />
-                    <label className="text-xs text-gray-500">$ <input name="refund_limit" type="number" min="0" step="1" defaultValue={Number(s.refund_limit ?? 0)} className="nf-input !inline !w-24 !py-1 text-sm" /></label>
-                    <label className="flex items-center gap-1 text-xs"><input type="checkbox" name="active" defaultChecked={s.active !== false} /> Active</label>
-                    <span className="w-28 text-xs text-gray-500">{s.last_sign_in_at ? fmtDateTime(s.last_sign_in_at) : "Never"}</span>
-                    <button className="rounded border border-gray-300 bg-white px-2.5 py-1 text-xs">Save</button>
-                  </form>
-                  <form action={setPassword} className="mt-2 flex flex-wrap items-center gap-2">
-                    <input type="hidden" name="id" value={s.id} />
-                    <input name="password" type="password" minLength={12} autoComplete="new-password" aria-label={`New password for ${s.name}`} placeholder={s.password_hash ? "Change password" : "Set a password (12+ characters)"} className="nf-input !w-56 !py-1 text-sm" />
-                    <button className="rounded border border-gray-300 bg-white px-2.5 py-1 text-xs">Set password</button>
-                    {!s.password_hash && <span className="text-xs text-amber-700">No password yet</span>}
-                  </form>
-                </td>
-              </tr>
-            ))}
+        <div className="space-y-6">
+          <Table head={["Name", "Role", "Refund limit", "Active", "Last sign-in", "Password", ""]}>
+            {staff.map((s) => {
+              // Each row's controls sit in their own columns and join one form by id.
+              const f = `staff-${s.id}`;
+              const off = s.active === false;
+              return (
+                <tr key={s.id} className="align-top hover:bg-gray-50">
+                  <td className="px-4 py-3">
+                    <p className={`font-medium ${off ? "text-gray-400" : ""}`}>{String(s.name)}{s.id === me.id && <span className="ml-1.5 text-xs font-normal text-gray-500">(you)</span>}</p>
+                    <p className="text-xs text-gray-500">{String(s.email)}</p>
+                  </td>
+                  <td className="px-4 py-3">
+                    <Select form={f} name="role" ariaLabel={`Role for ${s.name}`} defaultValue={String(s.role)} size="sm" className="w-44" options={ROLE_KEYS.map((r) => ({ value: r, label: ROLES[r] }))} />
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="relative w-28">
+                      <span aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-gray-400">$</span>
+                      <input form={f} name="refund_limit" type="number" min="0" step="1" aria-label={`Refund limit for ${s.name}, in dollars`} defaultValue={Number(s.refund_limit ?? 0)} className="nf-input !py-1 !pl-6 text-sm" />
+                    </div>
+                  </td>
+                  <td className="px-4 py-3">
+                    <input form={f} type="checkbox" name="active" aria-label={`${s.name} is active`} defaultChecked={!off} className="mt-2 h-4 w-4" />
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3 pt-4 text-xs text-gray-500">{s.last_sign_in_at ? fmtDateTime(s.last_sign_in_at) : "Never"}</td>
+                  <td className="min-w-[13rem] px-4 py-3 pt-3.5 text-xs">
+                    <details className="group">
+                      <summary className="flex cursor-pointer list-none items-center gap-2 [&::-webkit-details-marker]:hidden">
+                        {s.password_hash ? <Badge tone="gray">Set</Badge> : <Badge tone="amber">Not set</Badge>}
+                        <span className="text-nf-blue group-open:hidden">{s.password_hash ? "Change" : "Set one"}</span>
+                        <span className="hidden text-gray-500 group-open:inline">Cancel</span>
+                      </summary>
+                      <form action={setPassword} className="mt-2 space-y-2">
+                        <input type="hidden" name="id" value={s.id} />
+                        <input name="password" type="password" required minLength={12} autoComplete="new-password" aria-label={`New password for ${s.name}`} placeholder="New password, 12+ characters" className="nf-input !py-1 text-sm" />
+                        <button className="rounded border border-gray-300 bg-white px-2.5 py-1 text-xs">Save password</button>
+                      </form>
+                    </details>
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    <form id={f} action={update}>
+                      <input type="hidden" name="id" value={s.id} />
+                      <button className="mt-0.5 rounded border border-gray-300 bg-white px-3 py-1 text-xs">Save</button>
+                    </form>
+                  </td>
+                </tr>
+              );
+            })}
           </Table>
           <section className="rounded-lg border border-gray-200 bg-white p-5">
             <h2 className="mb-4 text-sm font-semibold uppercase tracking-wider text-gray-500">Add staff</h2>
-            <form action={add} className="space-y-3 text-sm">
-              <input name="name" required placeholder="Full name" className="nf-input" />
-              <input name="email" type="email" required placeholder="name@nextfab.com" className="nf-input" />
-              <Select name="role" ariaLabel="Role" defaultValue="front_desk" options={ROLE_KEYS.map((r) => ({ value: r, label: ROLES[r] }))} />
-              <label className="block text-xs text-gray-500">Refund limit ($, Member Services only)<input name="refund_limit" type="number" min="0" defaultValue={0} className="nf-input" /></label>
-              <button className="nf-btn w-full py-2 text-sm">Add staff member</button>
+            <form action={add} className="grid items-end gap-3 text-sm sm:grid-cols-2 lg:grid-cols-[1fr_1fr_11rem_9rem_auto]">
+              <label className="block text-xs text-gray-500">Full name<input name="name" required className="nf-input mt-1" /></label>
+              <label className="block text-xs text-gray-500">Email<input name="email" type="email" required placeholder="name@nextfab.com" className="nf-input mt-1" /></label>
+              <div className="text-xs text-gray-500">Role<div className="mt-1"><Select name="role" ariaLabel="Role" defaultValue="front_desk" options={ROLE_KEYS.map((r) => ({ value: r, label: ROLES[r] }))} /></div></div>
+              <label className="block text-xs text-gray-500">Refund limit ($)<input name="refund_limit" type="number" min="0" defaultValue={0} className="nf-input mt-1" /></label>
+              <button className="nf-btn px-5 py-2.5 text-sm">Add staff member</button>
             </form>
+            <p className="mt-2 text-xs text-gray-500">Refund limit only applies to Member Services. New staff can sign in with Zoho, or a manager sets a password here.</p>
           </section>
         </div>
       )}

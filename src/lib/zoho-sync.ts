@@ -553,6 +553,16 @@ export async function pushSignupDetails(signupId: string): Promise<DetailsDone |
         else if (/^advanced$/i.test(level)) rec.Course = "Advanced";
         if (s.course_name) rec.Maker_Series_Course_Name = String(s.course_name);
       }
+      // The add-ons picked on the form (the info@ "new member" email reads these). 24-hour access
+      // is interest only, so it never turns an existing Yes (an approved member) into No.
+      if (s.type === "membership") {
+        const yn = (v: unknown) => (v ? "Yes" : "No");
+        rec.Credit_Bundle = yn(s.addon_credits);
+        rec.Adobe_Software = yn(s.addon_adobe);
+        rec.Shipping_Purchasing = yn(s.addon_shipping);
+        if (s.addon_access24) rec.Hour_Access = "Yes";
+        else if (!current?.Hour_Access) rec.Hour_Access = "No";
+      }
     }
     const file = async (path: unknown) => {
       const f = await readStoredFile(String(path));
