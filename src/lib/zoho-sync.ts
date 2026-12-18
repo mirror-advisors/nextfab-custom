@@ -85,7 +85,7 @@ const LEAD_TYPE_OLD: Record<string, string> = {
 // A source Zoho has no label for ("Phone Call", "Membership Sign-Up Form") stays app-only.
 const LEAD_SOURCES_ZOHO = new Set(["Contact Us Form", "Space Inquiry Form", "Feedback Form", "Visited a Member", "Member Referral",
   "Artisan Accelerator Application", "Event Registration", "Event Attendance", "Eventbrite", "Instagram", "Facebook", "X (Twitter)",
-  "Other Social Media", "Google", "Organic Search (Google/Bing SEO)", "Newsletters", "Chatbot", "Google AdWords"]);
+  "Other Social Media", "Google", "Organic Search (Google/Bing SEO)", "Newsletters", "Chatbot", "Google AdWords", "Gift Card"]);
 const SOURCE_TO_ZOHO: Record<string, string> = { Twitter: "X (Twitter)", "Paid Search (Google Ads)": "Google" };
 // Back to the app's names; also the internal values earlier versions sent.
 const SOURCE_FROM_ZOHO: Record<string, string> = {

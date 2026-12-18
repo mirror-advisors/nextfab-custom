@@ -296,6 +296,22 @@ export async function addNote(module: string, id: string, title: string, content
   return results(res, 1)[0];
 }
 
+/**
+ * Sends an email from Zoho CRM, filed under the record's Emails (so staff see it there). `from` must
+ * be an address Zoho lets this user send as (their own, or a verified organization email). Needs the
+ * ZohoCRM.send_mail.all.CREATE scope on the refresh token.
+ */
+export async function sendMail(module: string, id: string, mail: { from: { name: string; email: string }; to: { name?: string; email: string }[]; subject: string; html: string }): Promise<{ ok: true } | { ok: false; message: string }> {
+  if (!/^\d+$/.test(id)) throw new ZohoError(`Not a Zoho record ID: ${id}`);
+  await assertWritable();
+  const res = await zohoFetch<WriteResponse>(`/${module}/${id}/actions/send_mail`, {
+    method: "POST",
+    body: { data: [{ from: { user_name: mail.from.name, email: mail.from.email }, to: mail.to.map((t) => ({ user_name: t.name ?? "", email: t.email })), subject: mail.subject, content: mail.html, mail_format: "html" }] },
+  });
+  const r = res?.data?.[0];
+  return r && r.status === "success" ? { ok: true } : { ok: false, message: `${r?.code ?? "NO_RESPONSE"}: ${r?.message ?? "no result from Zoho"}` };
+}
+
 export async function getRecord(module: string, id: string): Promise<ZohoRecord | null> {
   if (!/^\d+$/.test(id)) throw new ZohoError(`Not a Zoho record ID: ${id}`);
   const res = await zohoFetch<{ data?: ZohoRecord[] }>(`/${module}/${id}`);
