@@ -34,6 +34,7 @@ export default async function Courses({ searchParams }: { searchParams: Promise<
     const end = String(fd.get("end_date") ?? "");
     const opensRaw = String(fd.get("enroll_opens_at") ?? ""), closesRaw = String(fd.get("enroll_closes_at") ?? "");
     const opens = nyLocalToIso(opensRaw), closes = nyLocalToIso(closesRaw);
+    const until = String(fd.get("membership_until") ?? "") || null;
     const t = new Date().toLocaleDateString("en-CA", { timeZone: TZ });
     const err = !name || !level || !start || !end ? "Name, level and course dates are required"
       : !["Beginner", "Intermediate", "Advanced"].includes(level) ? "Choose a level"
@@ -41,9 +42,10 @@ export default async function Courses({ searchParams }: { searchParams: Promise<
       : end < start ? "The course end must be on or after its start"
       : (opensRaw && !opens) || (closesRaw && !closes) ? "Enter the enrollment dates and times in full"
       : opens && closes && closes <= opens ? "Enrollment must close after it opens"
-      : closes && closes.slice(0, 10) > end ? "Enrollment can't close after the course ends" : null;
+      : closes && closes.slice(0, 10) > end ? "Enrollment can't close after the course ends"
+      : until && until < start ? "Membership can't end before the course starts" : null;
     if (err) redirect(`${back}e=${encodeURIComponent(err)}`);
-    const fields = { name, level, start_date: start, end_date: end, enroll_opens_at: opens, enroll_closes_at: closes };
+    const fields = { name, level, start_date: start, end_date: end, enroll_opens_at: opens, enroll_closes_at: closes, membership_until: until };
     if (id) {
       await db.update("courses", id, fields);
       redirect("/admin/courses");
@@ -79,7 +81,7 @@ export default async function Courses({ searchParams }: { searchParams: Promise<
           <label className="text-xs text-gray-500">Course name<input name="name" defaultValue={editing ? String(editing.name) : ""} className="nf-input !py-1.5 text-sm" /></label>
           <div className="text-xs text-gray-500">Level<Select name="level" ariaLabel="Level" size="sm" placeholder="Level" defaultValue={editing ? String(editing.level) : ""} options={["Beginner", "Intermediate", "Advanced"]} /></div>
         </div>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <fieldset className="contents">
             <label className="text-xs text-gray-500">Course starts (first class)<input name="start_date" type="date" min={editing ? undefined : today} defaultValue={v("start_date")} className="nf-input !py-1.5 text-sm" /></label>
             <label className="text-xs text-gray-500">Course ends (last class)<input name="end_date" type="date" defaultValue={v("end_date")} className="nf-input !py-1.5 text-sm" /></label>
@@ -88,9 +90,10 @@ export default async function Courses({ searchParams }: { searchParams: Promise<
             <label className="text-xs text-gray-500">Enrollment opens<input name="enroll_opens_at" type="datetime-local" defaultValue={nyLocal(editing?.enroll_opens_at)} className="nf-input !py-1.5 text-sm" /></label>
             <label className="text-xs text-gray-500">Enrollment closes<input name="enroll_closes_at" type="datetime-local" defaultValue={nyLocal(editing?.enroll_closes_at)} className="nf-input !py-1.5 text-sm" /></label>
           </fieldset>
+          <label className="text-xs text-gray-500">Membership included until<input name="membership_until" type="date" defaultValue={v("membership_until")} className="nf-input !py-1.5 text-sm" /></label>
         </div>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-          <p className="text-xs text-gray-500">Enrollment times are Philadelphia time. Leave one empty for no limit on that side (open now, or open until the course ends).</p>
+          <p className="max-w-3xl text-xs text-gray-500">Enrollment times are Philadelphia time; leave one empty for no limit on that side. Membership included until: each participant gets a Discounted Month-to-Month membership free until this date, then $129/month on the card they paid with until they cancel (members who already have a membership keep theirs). Leave empty for no membership.</p>
           <button className="nf-btn px-5 text-sm">{editing ? "Save changes" : "Create course"}</button>
         </div>
         {e && <p className="nf-err mt-2">{e}</p>}
@@ -108,7 +111,10 @@ export default async function Courses({ searchParams }: { searchParams: Promise<
                 <p className="font-medium">{String(c.name)}</p>
                 <p className="text-xs text-gray-500">{String(c.level)} · {money(coursePrice(String(c.level)))}</p>
               </td>
-              <td className="whitespace-nowrap px-4 py-3 text-gray-500">{fmtDate(c.start_date)} – {fmtDate(c.end_date)}</td>
+              <td className="whitespace-nowrap px-4 py-3 text-gray-500">
+                {fmtDate(c.start_date)} – {fmtDate(c.end_date)}
+                <div className="text-xs">{c.membership_until ? `Membership until ${fmtDate(c.membership_until)}` : "No membership included"}</div>
+              </td>
               <td className="whitespace-nowrap px-4 py-3 text-xs text-gray-500">
                 {c.enroll_opens_at ? <div>Opens {nyShort(c.enroll_opens_at)}</div> : <div>Open now</div>}
                 {c.enroll_closes_at ? <div>Closes {nyShort(c.enroll_closes_at)}</div> : <div>Until the course ends</div>}

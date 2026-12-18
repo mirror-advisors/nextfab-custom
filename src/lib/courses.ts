@@ -43,7 +43,8 @@ export async function openCourses() {
   const all = await db.list("courses", { order: "start_date", ascending: true });
   return all
     .filter((c) => courseStatus(c) === "Active")
-    .map((c) => ({ id: c.id, name: String(c.name), level: String(c.level ?? ""), start_date: String(c.start_date ?? ""), price: coursePrice(String(c.level)) }));
+    .map((c) => ({ id: c.id, name: String(c.name), level: String(c.level ?? ""), start_date: String(c.start_date ?? ""), price: coursePrice(String(c.level)),
+      membership_until: c.membership_until ? String(c.membership_until).slice(0, 10) : null }));
 }
 
 export async function sortedGroups() {

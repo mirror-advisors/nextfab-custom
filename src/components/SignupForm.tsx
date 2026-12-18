@@ -15,7 +15,9 @@ import Select from "./Select";
 import { SIGN_STATEMENT, TERMS } from "@/lib/terms";
 import { onParentViewport, openInTopWindow, scrollToElement, scrollToTop } from "@/lib/embed-client";
 
-type Course = { id: string; name: string; level: string; start_date: string; price: number };
+type Course = { id: string; name: string; level: string; start_date: string; price: number; membership_until?: string | null };
+
+const longDate = (d: string) => new Date(`${d.slice(0, 10)}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 
 export type SignupInitial = Record<string, string> & { hasPhoto?: string; hasProof?: string };
 
@@ -336,7 +338,8 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
                     <input type="radio" name="course_id" value={c.id} className="sr-only" checked={courseId === c.id} onChange={() => { setCourseId(c.id); setErr("course_id"); }} />
                     <span>
                       <span className="block font-medium">{c.name}</span>
-                      <span className="text-sm text-gray-500">{c.level} · starts {new Date(c.start_date + "T00:00").toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}</span>
+                      <span className="text-sm text-gray-500">{c.level} · starts {longDate(c.start_date)}</span>
+                      {c.membership_until && <span className="block text-xs text-gray-500">Includes membership until {longDate(c.membership_until)}</span>}
                     </span>
                     <span className="text-lg font-semibold text-nf-blue">{money(c.price)}</span>
                   </label>
@@ -471,6 +474,11 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
               </p>
             )}
           </dl>
+          {type === "maker-series" && course?.membership_until && (
+            <p className="mt-3 border-t border-white/10 pt-3 text-xs leading-5 text-white/70">
+              Includes NextFab membership until {longDate(course.membership_until)}. After that it continues as {DISCOUNT_PLANS.month_to_month.label} at {money(DISCOUNT_PLANS.month_to_month.price)} / month, charged to the card you pay with today, until you cancel.
+            </p>
+          )}
 
           {type !== "group" && (
             <div className="mt-5">
