@@ -42,12 +42,12 @@ export default async function WebsiteBanner({ searchParams }: { searchParams: Pr
       err = "Couldn't save the banner. Try again in a moment.";
     }
     if (err) redirect(`/admin/website?e=${encodeURIComponent(err)}`);
-    redirect(`/admin/website?ok=${encodeURIComponent("Saved. The website shows the change now.")}`);
+    redirect(`/admin/website?ok=${encodeURIComponent("Saved. nextfab.com shows the change within about a minute.")}`);
   }
 
   return (
     <>
-      <PageHead title="Website banner" sub="The announcement line across the top of nextfab's public pages: events, closures, open houses." />
+      <PageHead title="Website banner" sub="The announcement line in the blue bar at the top of every nextfab.com page, next to Member Login: events, closures, open houses." />
       {sp.ok && <p className="mb-4 rounded bg-emerald-50 p-3 text-emerald-800">{sp.ok}</p>}
       {sp.e && <p className="mb-4 rounded bg-red-50 p-3 text-red-800">{sp.e}</p>}
       {missing && <p className="mb-4 rounded bg-amber-50 p-3 text-amber-900">The banner table isn&apos;t set up in the database yet (migration 0009). Until it is, the website shows no banner.</p>}
@@ -80,8 +80,10 @@ export default async function WebsiteBanner({ searchParams }: { searchParams: Pr
             <h2 className="mb-2 text-sm font-semibold uppercase tracking-wider text-gray-500">Tips</h2>
             <ul className="list-disc space-y-1.5 pl-4">
               <li>Put the day and date in the message (&ldquo;Saturday, Dec. 12&rdquo;) and set &ldquo;Show until&rdquo; to that day.</li>
-              <li>Link to a page on this site with a path like <code>/tour</code>, or paste a full link for an event page.</li>
-              <li>Changes show on the website within seconds.</li>
+              <li>Link to a nextfab.com page with a path like <code>/tour</code>, or paste a full link for an event page.</li>
+              <li>Changes show on nextfab.com within about a minute.</li>
+              <li>nextfab.com shows the bar on computer-sized screens only; phones and most tablets hide it.</li>
+              <li>While a banner is on, it replaces any announcement set in WordPress. Turn it off and WordPress&apos;s own text shows again.</li>
             </ul>
           </section>
         </aside>
