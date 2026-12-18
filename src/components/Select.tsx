@@ -8,11 +8,13 @@ export type SelectOption = { value: string; label: string; disabled?: boolean; h
  * including `required` (the browser's "please fill in" check still works). */
 export default function Select({
   id, name, options, value, defaultValue = "", onChange, placeholder = "Select…", required, invalid,
-  className = "", size = "md", ariaLabel, searchable, disabled, describedBy,
+  className = "", size = "md", ariaLabel, searchable, disabled, describedBy, form,
 }: {
   id?: string; name?: string; options: (SelectOption | string)[]; value?: string; defaultValue?: string;
   onChange?: (value: string) => void; placeholder?: string; required?: boolean; invalid?: boolean;
   className?: string; size?: "sm" | "md"; ariaLabel?: string; searchable?: boolean; disabled?: boolean; describedBy?: string;
+  /** id of a <form> elsewhere on the page that this value belongs to (like the native `form` attribute). */
+  form?: string;
 }) {
   const opts = useMemo(() => options.map((o) => (typeof o === "string" ? { value: o, label: o } : o)), [options]);
   const [own, setOwn] = useState(defaultValue);
@@ -118,7 +120,7 @@ export default function Select({
       </button>
       {/* Carries the value in the form, and lets the browser enforce `required`. */}
       <input
-        tabIndex={-1} aria-hidden name={name} value={current} required={required} onChange={() => {}}
+        tabIndex={-1} aria-hidden name={name} form={form} value={current} required={required} onChange={() => {}}
         onFocus={() => buttonRef.current?.focus()}
         className="pointer-events-none absolute bottom-0 left-1/2 h-px w-px opacity-0"
       />
