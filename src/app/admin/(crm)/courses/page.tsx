@@ -2,34 +2,56 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireStaff } from "@/lib/auth";
 import { db, DuplicateError } from "@/lib/store";
-import { courseStatus, slugify } from "@/lib/courses";
+import { TZ, courseStatus, nyLocal, nyLocalToIso, nyShort, slugify } from "@/lib/courses";
 import { coursePrice, money } from "@/lib/pricing";
 import { signupUrl } from "@/lib/main-site";
 import { Badge, PageHead, Table, fmtDate, statusTone } from "@/components/admin/ui";
 import Select from "@/components/Select";
+import CopyButton from "@/components/admin/CopyButton";
 
-export default async function Courses({ searchParams }: { searchParams: Promise<{ e?: string }> }) {
+const STATUS_TONE: Record<string, "green" | "red" | "amber" | "blue" | "gray"> = {
+  Active: "green", Upcoming: "blue", "Enrollment closed": "amber", Completed: "gray", Inactive: "red",
+};
+const STATUS_LABEL: Record<string, string> = { Active: "Open", Upcoming: "Opens later", "Enrollment closed": "Enrollment closed", Completed: "Completed", Inactive: "Closed by staff" };
+
+export default async function Courses({ searchParams }: { searchParams: Promise<{ e?: string; edit?: string }> }) {
   await requireStaff("view_members");
-  const { e } = await searchParams;
+  const { e, edit } = await searchParams;
   const [courses, signups] = await Promise.all([db.list("courses", { order: "start_date", ascending: true }), db.list("signups", { eq: { type: "maker-series" } })]);
-  const today = new Date().toISOString().slice(0, 10);
+  const editing = edit ? courses.find((c) => c.id === edit) ?? null : null;
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: TZ });
 
-  async function create(fd: FormData) {
+  // Create and edit share the form. Course dates are the classes; the enrollment window is when
+  // the sign-up form offers the course (Philadelphia time; empty = no limit on that side).
+  async function save(fd: FormData) {
     "use server";
     await requireStaff("edit_members");
+    const id = String(fd.get("id") ?? "");
+    const back = id ? `/admin/courses?edit=${id}&` : "/admin/courses?";
     const name = String(fd.get("name") ?? "").trim();
     const level = String(fd.get("level") ?? "");
     const start = String(fd.get("start_date") ?? "");
     const end = String(fd.get("end_date") ?? "");
-    const t = new Date().toISOString().slice(0, 10);
-    const err = !name || !level || !start || !end ? "All fields are required"
-      : start < t ? "Start date cannot be in the past"
-      : end < start ? "End Date must be on or after the Start Date" : null;
-    if (err) redirect(`/admin/courses?e=${encodeURIComponent(err)}`);
+    const opensRaw = String(fd.get("enroll_opens_at") ?? ""), closesRaw = String(fd.get("enroll_closes_at") ?? "");
+    const opens = nyLocalToIso(opensRaw), closes = nyLocalToIso(closesRaw);
+    const t = new Date().toLocaleDateString("en-CA", { timeZone: TZ });
+    const err = !name || !level || !start || !end ? "Name, level and course dates are required"
+      : !["Beginner", "Intermediate", "Advanced"].includes(level) ? "Choose a level"
+      : !id && start < t ? "The course can't start in the past"
+      : end < start ? "The course end must be on or after its start"
+      : (opensRaw && !opens) || (closesRaw && !closes) ? "Enter the enrollment dates and times in full"
+      : opens && closes && closes <= opens ? "Enrollment must close after it opens"
+      : closes && closes.slice(0, 10) > end ? "Enrollment can't close after the course ends" : null;
+    if (err) redirect(`${back}e=${encodeURIComponent(err)}`);
+    const fields = { name, level, start_date: start, end_date: end, enroll_opens_at: opens, enroll_closes_at: closes };
+    if (id) {
+      await db.update("courses", id, fields);
+      redirect("/admin/courses");
+    }
     let slug = slugify(name);
     if (await db.findOne("courses", { slug })) slug = `${slug}-${start}`;
     try {
-      await db.insert("courses", { name, level, start_date: start, end_date: end, status: "Active", slug, description: String(fd.get("description") ?? "") || null });
+      await db.insert("courses", { ...fields, status: "Active", slug, description: String(fd.get("description") ?? "") || null });
     } catch (x) {
       if (x instanceof DuplicateError) redirect("/admin/courses?e=A+course+with+that+name+and+date+exists");
       throw x;
@@ -43,18 +65,37 @@ export default async function Courses({ searchParams }: { searchParams: Promise<
     redirect("/admin/courses");
   }
 
+  const v = (k: string) => (editing ? String(editing[k] ?? "").slice(0, 10) : "");
   return (
     <>
-      <PageHead title="Maker Series" sub="Course set-up. Price is set by level: Beginner $799, all others $999. Status updates automatically when a course ends." />
-      <form action={create} className="mb-6 grid gap-3 rounded-lg border border-gray-200 bg-white p-4 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_auto]">
-        <input name="name" aria-label="Course name" placeholder="Course name" className="nf-input !py-1.5 text-sm" />
-        <Select name="level" ariaLabel="Level" size="sm" placeholder="Level" options={["Beginner", "Intermediate", "Advanced"]} />
-        <label className="text-xs text-gray-500">Start<input name="start_date" type="date" min={today} className="nf-input !py-1.5 text-sm" /></label>
-        <label className="text-xs text-gray-500">End<input name="end_date" type="date" min={today} className="nf-input !py-1.5 text-sm" /></label>
-        <button className="nf-btn self-end text-sm">Create course</button>
-        {e && <p className="nf-err sm:col-span-full">{e}</p>}
+      <PageHead title="Maker Series" sub="Course set-up. Price is set by level: Beginner $799, all others $999. A course is offered on the sign-up form only while its enrollment is open, and closes itself after its last class." />
+      <form key={editing?.id ?? "new"} action={save} className="mb-6 rounded-lg border border-gray-200 bg-white p-4">
+        {editing && <input type="hidden" name="id" value={String(editing.id)} />}
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-sm font-semibold uppercase tracking-wider text-gray-500">{editing ? `Edit: ${String(editing.name)}` : "New course"}</h2>
+          {editing && <Link href="/admin/courses" className="text-sm text-nf-blue underline">Cancel</Link>}
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[2fr_1fr]">
+          <label className="text-xs text-gray-500">Course name<input name="name" defaultValue={editing ? String(editing.name) : ""} className="nf-input !py-1.5 text-sm" /></label>
+          <div className="text-xs text-gray-500">Level<Select name="level" ariaLabel="Level" size="sm" placeholder="Level" defaultValue={editing ? String(editing.level) : ""} options={["Beginner", "Intermediate", "Advanced"]} /></div>
+        </div>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <fieldset className="contents">
+            <label className="text-xs text-gray-500">Course starts (first class)<input name="start_date" type="date" min={editing ? undefined : today} defaultValue={v("start_date")} className="nf-input !py-1.5 text-sm" /></label>
+            <label className="text-xs text-gray-500">Course ends (last class)<input name="end_date" type="date" defaultValue={v("end_date")} className="nf-input !py-1.5 text-sm" /></label>
+          </fieldset>
+          <fieldset className="contents">
+            <label className="text-xs text-gray-500">Enrollment opens<input name="enroll_opens_at" type="datetime-local" defaultValue={nyLocal(editing?.enroll_opens_at)} className="nf-input !py-1.5 text-sm" /></label>
+            <label className="text-xs text-gray-500">Enrollment closes<input name="enroll_closes_at" type="datetime-local" defaultValue={nyLocal(editing?.enroll_closes_at)} className="nf-input !py-1.5 text-sm" /></label>
+          </fieldset>
+        </div>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+          <p className="text-xs text-gray-500">Enrollment times are Philadelphia time. Leave one empty for no limit on that side (open now, or open until the course ends).</p>
+          <button className="nf-btn px-5 text-sm">{editing ? "Save changes" : "Create course"}</button>
+        </div>
+        {e && <p className="nf-err mt-2">{e}</p>}
       </form>
-      <Table head={["Course", "Level", "Price", "Dates", "Enrolled", "Status", "Registration link", ""]} empty={!courses.length}>
+      <Table head={["Course", "Course dates", "Enrollment", "Enrolled", "Status", ""]} empty={!courses.length}>
         {courses.map((c) => {
           const st = courseStatus(c);
           const enrolled = signups.filter((s) => s.course_id === c.id && s.status !== "error");
@@ -63,10 +104,15 @@ export default async function Courses({ searchParams }: { searchParams: Promise<
           const collected = paid.reduce((a, s) => a + Number(s.total ?? 0), 0);
           return (
             <tr key={c.id}>
-              <td className="px-4 py-3 font-medium">{String(c.name)}</td>
-              <td className="px-4 py-3">{String(c.level)}</td>
-              <td className="px-4 py-3">{money(coursePrice(String(c.level)))}</td>
+              <td className="min-w-[14rem] px-4 py-3">
+                <p className="font-medium">{String(c.name)}</p>
+                <p className="text-xs text-gray-500">{String(c.level)} · {money(coursePrice(String(c.level)))}</p>
+              </td>
               <td className="whitespace-nowrap px-4 py-3 text-gray-500">{fmtDate(c.start_date)} – {fmtDate(c.end_date)}</td>
+              <td className="whitespace-nowrap px-4 py-3 text-xs text-gray-500">
+                {c.enroll_opens_at ? <div>Opens {nyShort(c.enroll_opens_at)}</div> : <div>Open now</div>}
+                {c.enroll_closes_at ? <div>Closes {nyShort(c.enroll_closes_at)}</div> : <div>Until the course ends</div>}
+              </td>
               <td className="px-4 py-3">
                 <details>
                   <summary className="cursor-pointer whitespace-nowrap">{n} paid{enrolled.length > n ? ` · ${enrolled.length - n} unpaid` : ""}{collected ? ` · ${money(collected)}` : ""}</summary>
@@ -81,14 +127,17 @@ export default async function Courses({ searchParams }: { searchParams: Promise<
                   </ul>
                 </details>
               </td>
-              <td className="px-4 py-3"><Badge tone={statusTone(st === "Completed" ? "inactive" : st)}>{st}</Badge></td>
-              <td className="px-4 py-3"><code className="select-all text-xs text-gray-500">{signupUrl({ type: "maker-series", course: c.id })}</code></td>
+              <td className="px-4 py-3"><Badge tone={STATUS_TONE[st] ?? "gray"}>{STATUS_LABEL[st] ?? st}</Badge></td>
               <td className="px-4 py-3">
+                <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-1 whitespace-nowrap">
+                <CopyButton text={signupUrl({ type: "maker-series", course: c.id })} title="Copy this course's registration link" />
+                <Link href={`/admin/courses?edit=${c.id}`} className="text-sm text-nf-blue underline">Edit</Link>
                 <form action={setStatus}>
                   <input type="hidden" name="id" value={c.id} />
                   <input type="hidden" name="status" value={c.status === "Inactive" ? "Active" : "Inactive"} />
                   <button className="text-sm text-nf-blue underline">{c.status === "Inactive" ? "Reopen" : "Close course"}</button>
                 </form>
+                </div>
               </td>
             </tr>
           );
