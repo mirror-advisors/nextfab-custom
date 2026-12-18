@@ -1,8 +1,8 @@
 "use client";
 import { useState } from "react";
 import { Field } from "./fields";
-import { ADDONS, money } from "@/lib/pricing";
-import { GIFT_ADDONS, GIFT_MONTH_CHOICES, GIFT_PLANS, bundleAmount, bundleLabel, type GiftAddon, type GiftPlan } from "@/lib/gift-bundles";
+import { money } from "@/lib/pricing";
+import { CREDIT_BUNDLE, GIFT_MONTH_CHOICES, GIFT_PLANS, MAX_CREDIT_BUNDLES, bundleAmount, bundleLabel, type GiftPlan } from "@/lib/gift-bundles";
 
 type Errors = Record<string, string>;
 
@@ -10,25 +10,25 @@ export default function GiftForm({ min, max, cancelled }: { min: number; max: nu
   const [kind, setKind] = useState<"bundle" | "custom">("bundle");
   const [plan, setPlan] = useState<GiftPlan>("month_to_month");
   const [months, setMonths] = useState(1);
-  const [addons, setAddons] = useState<GiftAddon[]>([]);
+  const [credits, setCredits] = useState(0);
   const [custom, setCustom] = useState("");
   const [errors, setErrors] = useState<Errors>({});
   const [busy, setBusy] = useState(false);
   const [msgLen, setMsgLen] = useState(0);
   const fixedMonths = GIFT_PLANS[plan].months;
-  const bundle = { plan, months: fixedMonths ?? months, addons };
+  const creditsOk = GIFT_PLANS[plan].credits;
+  const bundle = { plan, months: fixedMonths ?? months, credits: creditsOk ? credits : 0 };
   const customAmount = custom.replace(/[$,\s]/g, "");
   const total = kind === "bundle" ? bundleAmount(bundle) : /^\d+$/.test(customAmount) ? Number(customAmount) : null;
-  const toggleAddon = (a: GiftAddon) => setAddons((x) => (x.includes(a) ? x.filter((y) => y !== a) : [...GIFT_ADDONS.filter((y) => y === a || x.includes(y))]));
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const fd = new FormData(e.currentTarget);
     // The server prices a bundle itself; the total here is only for show.
     const body: Record<string, string> = kind === "bundle"
-      ? { kind, plan, months: String(bundle.months), addons: addons.join(",") }
+      ? { kind, plan, months: String(bundle.months), credits: String(bundle.credits) }
       : { kind, amount: customAmount };
-    fd.forEach((v, k) => { if (!["kind", "plan", "months", "addon", "custom_amount"].includes(k)) body[k] = String(v); });
+    fd.forEach((v, k) => { if (!["kind", "plan", "months", "credits", "custom_amount"].includes(k)) body[k] = String(v); });
     setBusy(true);
     setErrors({});
     try {
@@ -52,7 +52,7 @@ export default function GiftForm({ min, max, cancelled }: { min: number; max: nu
       <fieldset className="sm:col-span-2">
         <legend className="nf-label nf-req">Gift</legend>
         <div className="mt-1 flex flex-wrap gap-2">
-          <label className={chip(kind === "bundle")}><input type="radio" name="kind" value="bundle" checked={kind === "bundle"} onChange={() => setKind("bundle")} className="sr-only" />A membership</label>
+          <label className={chip(kind === "bundle")}><input type="radio" name="kind" value="bundle" checked={kind === "bundle"} onChange={() => setKind("bundle")} className="sr-only" />Membership</label>
           <label className={chip(kind === "custom")}><input type="radio" name="kind" value="custom" checked={kind === "custom"} onChange={() => setKind("custom")} className="sr-only" />Other amount</label>
         </div>
 
@@ -76,17 +76,18 @@ export default function GiftForm({ min, max, cancelled }: { min: number; max: nu
                 </div>
               </div>
             )}
-            <div>
-              <p className="nf-label">Add-ons (optional{fixedMonths ? ", for all 6 months" : months > 1 ? `, for all ${months} months` : ""})</p>
-              <div className="mt-1 space-y-2">
-                {GIFT_ADDONS.map((a) => (
-                  <label key={a} className="flex cursor-pointer items-start gap-3 text-sm">
-                    <input type="checkbox" name="addon" value={a} checked={addons.includes(a)} onChange={() => toggleAddon(a)} className="mt-0.5 h-4 w-4 accent-nf-blue" />
-                    <span>{ADDONS[a].label} <span className="text-gray-500">· {money(ADDONS[a].price)} / month</span></span>
-                  </label>
-                ))}
+            {creditsOk && (
+              <div>
+                <p className="nf-label">{CREDIT_BUNDLE.label}s (optional)</p>
+                <div className="mt-1 flex items-center gap-3">
+                  <button type="button" aria-label="One fewer Credit Bundle" disabled={credits <= 0} onClick={() => setCredits((n) => Math.max(0, n - 1))} className="h-9 w-9 border border-gray-300 bg-white text-lg disabled:opacity-40">−</button>
+                  <span className="w-8 text-center text-lg tabular-nums" aria-live="polite">{credits}</span>
+                  <button type="button" aria-label="One more Credit Bundle" disabled={credits >= MAX_CREDIT_BUNDLES} onClick={() => setCredits((n) => Math.min(MAX_CREDIT_BUNDLES, n + 1))} className="h-9 w-9 border border-gray-300 bg-white text-lg disabled:opacity-40">+</button>
+                  <span className="text-sm text-gray-500">{money(CREDIT_BUNDLE.price)} each</span>
+                </div>
+                <p className="mt-1 text-xs text-gray-500">Each Credit Bundle is 200 credits for classes, private training, machine reservations, workshops, and proficiency checks.</p>
               </div>
-            </div>
+            )}
             <p className="bg-nf-mist p-3 text-sm">Gift total <span className="font-medium">{money(bundleAmount(bundle))}</span>: {bundleLabel(bundle)}. It arrives as account credit, so they can put it toward any membership.</p>
           </div>
         ) : (

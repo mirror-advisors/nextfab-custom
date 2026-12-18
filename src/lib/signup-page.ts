@@ -72,11 +72,12 @@ async function fromGift(raw: string): Promise<SignupInitial> {
   set("first_name", gift.recipient_first_name);
   set("last_name", gift.recipient_last_name);
   set("email", gift.recipient_email);
-  const b = gift.bundle as { plan?: string; addons?: string[] } | null;
+  const b = gift.bundle as { plan?: string; credits?: number } | null;
   if (b?.plan && Object.hasOwn(GIFT_PLANS, b.plan)) {
     if (b.plan === "discounted_month_to_month") { out.plan = "discounted"; out.discount_plan = "month_to_month"; }
     else out.plan = b.plan;
-    for (const a of b.addons ?? []) if (Object.hasOwn(ADDONS, a)) out[`addon_${a}`] = "true";
+    // The sign-up form takes one Credit Bundle a month; more were bought as extra credit.
+    if (Number(b.credits) > 0) out.addon_credits = "true";
   }
   return out;
 }
