@@ -2,7 +2,7 @@ import { notFound } from "next/navigation";
 import SiteHeader from "@/components/SiteHeader";
 import PrintButton from "@/components/admin/PrintButton";
 import { db } from "@/lib/store";
-import { emailState, fulfilGift, giftAmount, giftEmailsOn, giftKeyOk, giverName, recipientName } from "@/lib/gift-cards";
+import { claimUrl, emailState, fulfilGift, giftAmount, giftEmailsOn, giftKeyOk, giverName, recipientName } from "@/lib/gift-cards";
 import { signupUrl } from "@/lib/main-site";
 
 export const dynamic = "force-dynamic";
@@ -46,7 +46,7 @@ export default async function GiftThankYou({ searchParams }: { searchParams: Pro
                 {gift.message ? <p className="mx-auto mt-5 max-w-md whitespace-pre-line italic text-gray-700">&ldquo;{String(gift.message)}&rdquo;</p> : null}
                 {gift.status === "active" && (
                   <div className="mt-6 border-t pt-5 text-sm leading-6 text-gray-700">
-                    <p>Sign up at <span className="font-medium">{signupUrl().replace(/^https?:\/\//, "")}</span> with <span className="font-medium">{String(gift.recipient_email)}</span>, or enter this code on the form:</p>
+                    <p>To claim it, open <a className="font-medium text-nf-blue underline break-all" href={claimUrl(gift, signupUrl)}>{claimUrl(gift, signupUrl).replace(/^https?:\/\//, "")}</a>, or sign up at <span className="font-medium">{signupUrl().replace(/^https?:\/\//, "")}</span> and enter this code on the form:</p>
                     <p className="mt-2 font-mono text-2xl tracking-widest">{String(gift.code)}</p>
                     <p className="mt-3 text-xs text-gray-500">Credit applies to membership and add-on payments until it&apos;s used up. Not valid for Maker Series courses.</p>
                   </div>

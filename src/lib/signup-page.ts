@@ -2,7 +2,9 @@ import "server-only";
 import type { SignupInitial } from "@/components/SignupForm";
 import { ADDONS, PLANS, parseSignupType } from "@/lib/pricing";
 import { openCourses, sortedGroups } from "@/lib/courses";
-import { db } from "@/lib/store";
+import { db, type Row } from "@/lib/store";
+import { normGiftCode } from "@/lib/gift-cards";
+import { GIFT_PLANS } from "@/lib/gift-bundles";
 
 // Shared by the full sign-up page (/join/membership-sign-up) and the embeddable one
 // (/embed/membership-sign-up), so both read the same URL parameters the same way.
@@ -43,6 +45,7 @@ export async function loadSignupPage(sp: Record<string, string | undefined>) {
     for (const a of addons) { const id = (a ?? "").trim(); if (id && Object.hasOwn(ADDONS, id)) initial[`addon_${id}`] = "true"; }
     if (sp.course) initial.course_id = sp.course;
     if (sp.group) initial.group_id = sp.group;
+    if (type === "membership" && sp.gift) Object.assign(initial, await fromGift(sp.gift));
   }
   // The form asks for the Group ID number; invite links and saved sign-ups carry the group's record ID.
   if (initial.group_id && /^[0-9a-f-]{36}$/i.test(initial.group_id)) {
@@ -55,4 +58,25 @@ export async function loadSignupPage(sp: Record<string, string | undefined>) {
     alreadyPaid: done,
     resume: resumed ? sp.resume : undefined,
   };
+}
+
+// A gift card's "claim" link (?gift=NF-XXXX-XXXX): the code, the recipient's name and email, and the
+// membership and add-ons the giver picked. Only for a gift that's paid and not yet used; the form
+// still checks the code with the server before it counts.
+async function fromGift(raw: string): Promise<SignupInitial> {
+  const code = normGiftCode(raw);
+  const gift: Row | null = code ? await db.findOne("gift_cards", { code }).catch(() => null) : null;
+  if (!gift || gift.status !== "active") return code ? { gift_code: code } : {};
+  const out: SignupInitial = { gift_code: code! };
+  const set = (k: string, v: unknown) => { if (v) out[k] = String(v); };
+  set("first_name", gift.recipient_first_name);
+  set("last_name", gift.recipient_last_name);
+  set("email", gift.recipient_email);
+  const b = gift.bundle as { plan?: string; addons?: string[] } | null;
+  if (b?.plan && Object.hasOwn(GIFT_PLANS, b.plan)) {
+    if (b.plan === "discounted_month_to_month") { out.plan = "discounted"; out.discount_plan = "month_to_month"; }
+    else out.plan = b.plan;
+    for (const a of b.addons ?? []) if (Object.hasOwn(ADDONS, a)) out[`addon_${a}`] = "true";
+  }
+  return out;
 }

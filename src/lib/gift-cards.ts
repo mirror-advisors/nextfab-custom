@@ -17,7 +17,7 @@ import crypto from "node:crypto";
 import { db, normEmail, DuplicateError, type Row } from "./store";
 import { stripe, UserFacingError } from "./integration";
 import { sessionSecret } from "./auth";
-import { bundleAmount, bundleLabel, parseBundle } from "./gift-bundles";
+import { bundleAmount, bundleLabel, parseBundle, type GiftBundle } from "./gift-bundles";
 
 export const GIFT_MIN = 25;
 export const GIFT_MAX = 2500;
@@ -53,6 +53,14 @@ export function giftKeyOk(id: string, key: string | undefined) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+/**
+ * The recipient's "claim" link: the sign-up form with the gift code, and (from signup-page.ts)
+ * their name, email and the membership and add-ons the giver picked. Only the code is in the URL.
+ */
+export function claimUrl(gift: Row, signupUrl: (p?: Record<string, string | undefined>) => string): string {
+  return signupUrl({ gift: String(gift.code) });
+}
+
 // ---------- the giver's form ----------
 export type GiftInput = {
   amount: number; giver_first_name: string; giver_last_name: string; giver_email: string;
@@ -61,6 +69,7 @@ export type GiftInput = {
   email_recipient: boolean;
   /** What a bundle gift was chosen to cover ("3 months of Month-to-Month membership + …"); null for a dollar amount. */
   covers: string | null;
+  bundle: GiftBundle | null;
 };
 const isEmail = (e: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(e) && e.length <= 254;
 
@@ -73,13 +82,14 @@ export function validateGift(f: Record<string, string>): { errors: Record<string
     message: String(f.message ?? "").trim(),
     email_recipient: f.email_recipient === "on" || f.email_recipient === "1" || f.email_recipient === "true",
     covers: null,
+    bundle: null,
   };
   const errors: Record<string, string> = {};
   // A bundle: the amount comes from the prices here, never from the form.
   if (f.kind === "bundle") {
     const b = parseBundle({ plan: f.plan, months: f.months, addons: f.addons });
     if (!b) errors.amount = "Choose a membership for the gift";
-    else { input.amount = bundleAmount(b); input.covers = bundleLabel(b); }
+    else { input.amount = bundleAmount(b); input.covers = bundleLabel(b); input.bundle = b; }
   }
   if (!errors.amount && (!Number.isInteger(input.amount) || input.amount < GIFT_MIN || input.amount > GIFT_MAX)) errors.amount = `Choose a whole-dollar amount from $${GIFT_MIN} to $${GIFT_MAX.toLocaleString("en-US")}`;
   if (!input.giver_first_name) errors.giver_first_name = "Your first name is required";
@@ -115,7 +125,7 @@ export async function startGiftCheckout(input: GiftInput, origin: string): Promi
         giver_first_name: input.giver_first_name, giver_last_name: input.giver_last_name || null, giver_email: input.giver_email,
         recipient_first_name: input.recipient_first_name, recipient_last_name: input.recipient_last_name || null, recipient_email: input.recipient_email,
         message: input.message || null, giver_customer_id: giverCustomer,
-        ...(input.covers ? { covers: input.covers } : {}),
+        ...(input.bundle ? { covers: input.covers, bundle: input.bundle } : {}),
       });
     } catch (e) {
       if (!(e instanceof DuplicateError)) throw e; // a code clash: draw another
@@ -298,13 +308,14 @@ async function sendGiftEmails(gift: Row, mod: string, zohoId: string, isMember: 
   const { signupUrl } = await import("./main-site");
   const from = { name: process.env.GIFT_EMAIL_FROM_NAME || "NextFab Member Services", email: String(process.env.GIFT_EMAIL_FROM) };
   const st: EmailState = (await emailState(gift.id)) ?? { recipient: false };
-  const signup = signupUrl();
+  const signup = claimUrl(gift, signupUrl);
   const giverFirst = esc(gift.giver_first_name), first = esc(gift.recipient_first_name);
 
   if (st.recipient && !st.toRecipient) {
     const how = isMember
       ? `<p>The credit is already on your NextFab account and comes off your next payments. Nothing to do.</p>`
-      : `<p>To use it, <a href="${esc(signup)}">sign up for a NextFab membership</a> with this email address (${esc(gift.recipient_email)}): the credit comes off your first payment automatically. Signing up with a different email? Enter the code above on the sign-up form.</p>`;
+      : `<p style="text-align:center;margin:24px 0"><a href="${esc(signup)}" style="background:#1d9bd1;color:#fff;text-decoration:none;padding:14px 28px;font-family:Arial,sans-serif;font-size:16px;display:inline-block">Claim your membership</a></p>
+<p>The button opens the NextFab sign-up form with ${gift.covers ? `${esc(gift.covers)} picked and ` : ""}your gift card applied: fill in the rest and the credit comes off your first payment. You can change the plan or add-ons on the form; the credit works toward any membership.</p>`;
     const r = await zoho.sendMail(mod, zohoId, {
       from, to: [{ name: recipientName(gift), email: String(gift.recipient_email) }],
       subject: `${giverName(gift)} sent you a ${giftAmount(gift)} NextFab gift card`,
