@@ -40,6 +40,7 @@ export default async function GiftThankYou({ searchParams }: { searchParams: Pro
               <section className="mt-10 border-4 border-nf-blue bg-white p-8 text-center shadow-sm print:shadow-none">
                 <p className="text-xs uppercase tracking-[0.3em] text-nf-blue">NextFab gift card</p>
                 <p className="mt-4 text-5xl font-medium">{giftAmount(gift)}</p>
+                {gift.covers ? <p className="mt-2 text-sm text-gray-600">Covers {String(gift.covers)}</p> : null}
                 <p className="mt-4 text-lg">For {forName}</p>
                 <p className="text-gray-600">From {giverName(gift)}</p>
                 {gift.message ? <p className="mx-auto mt-5 max-w-md whitespace-pre-line italic text-gray-700">&ldquo;{String(gift.message)}&rdquo;</p> : null}
