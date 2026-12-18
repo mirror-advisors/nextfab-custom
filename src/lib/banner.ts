@@ -4,6 +4,7 @@
 // An optional "show until" date hides it automatically, so an old event never lingers.
 import { revalidateTag, unstable_cache } from "next/cache";
 import { db, type Row } from "./store";
+import { liveAnnouncements, wpConfigured } from "./wp-announcements";
 
 export const BANNER_TAG = "site-banner";
 export const BANNER_MAX = 140;
@@ -54,6 +55,11 @@ export function bannerState(b: Banner | null, today = todayLocal()): BannerState
 export const liveBanner = unstable_cache(
   async () => {
     try {
+      // nextfab.com's own announcement (WordPress) when connected, so this app's pages match it.
+      if (wpConfigured()) {
+        const [a] = await liveAnnouncements();
+        return a ? { message: a.title, link_url: a.link?.url ?? null, link_label: a.link ? a.link.title.replace(/\.$/, "") || "Learn more" : null } : null;
+      }
       const b = await readBanner();
       return bannerState(b) === "live" ? { message: b!.message, link_url: b!.link_url, link_label: b!.link_label } : null;
     } catch {

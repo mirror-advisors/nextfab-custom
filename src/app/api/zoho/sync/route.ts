@@ -1,6 +1,9 @@
 import crypto from "node:crypto";
 import { NextResponse } from "next/server";
 import { catchUp } from "@/lib/zoho-sync";
+import { endExpiredAnnouncements } from "@/lib/wp-announcements";
+import { revalidateTag } from "next/cache";
+import { BANNER_TAG } from "@/lib/banner";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -21,8 +24,15 @@ function authorized(req: Request) {
 
 export async function GET(req: Request) {
   if (!authorized(req)) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  // Website announcements whose "show until" has passed come down (separate from Zoho, so one
+  // failing never stops the other).
+  const announcementsEnded = await endExpiredAnnouncements().catch((e) => {
+    console.error("[announcements] ending expired ones failed:", (e as Error).message);
+    return -1;
+  });
+  if (announcementsEnded > 0) revalidateTag(BANNER_TAG);
   try {
-    return NextResponse.json(await catchUp());
+    return NextResponse.json({ ...(await catchUp()), announcementsEnded });
   } catch (e) {
     console.error("[zoho-sync] catch-up failed:", (e as Error).message);
     return NextResponse.json({ error: "Catch-up failed" }, { status: 502 });
