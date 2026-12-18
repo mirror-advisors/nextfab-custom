@@ -1,13 +1,43 @@
 import { db, type Row } from "./store";
 import { coursePrice } from "./pricing";
 
-/** Effective status. Replaces Zoho's scheduled job: computed at read time, so it's never stale. */
-export function courseStatus(c: Row): "Active" | "Inactive" | "Completed" | "Full" {
+export type CourseStatus = "Active" | "Inactive" | "Completed" | "Upcoming" | "Enrollment closed";
+
+/**
+ * Effective status. Replaces Zoho's scheduled job: computed at read time, so it's never stale.
+ * start_date / end_date are the course itself (first and last class); enroll_opens_at /
+ * enroll_closes_at are the registration window (either may be empty: no limit on that side).
+ * Only "Active" courses take sign-ups. Staff can still close a course by hand (Inactive).
+ */
+export function courseStatus(c: Row, now = new Date()): CourseStatus {
   if (c.status === "Inactive") return "Inactive";
-  const today = new Date().toISOString().slice(0, 10);
-  if (c.end_date && String(c.end_date) < today) return "Completed";
+  const today = now.toLocaleDateString("en-CA", { timeZone: TZ });
+  if (c.end_date && String(c.end_date).slice(0, 10) < today) return "Completed";
+  if (c.enroll_opens_at && now < new Date(String(c.enroll_opens_at))) return "Upcoming";
+  if (c.enroll_closes_at && now > new Date(String(c.enroll_closes_at))) return "Enrollment closed";
   return "Active";
 }
+
+// ---------- Philadelphia time for the staff form ----------
+export const TZ = "America/New_York";
+/** "2026-12-21T10:00" typed in Philadelphia time -> ISO instant. "" -> null. */
+export function nyLocalToIso(v: string): string | null {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v)) return null;
+  const want = new Date(`${v}:00Z`).getTime();
+  // Correct by Philadelphia's offset, twice: the second pass settles daylight-saving changeover days.
+  let t = want;
+  for (let i = 0; i < 2; i++) t -= new Date(`${nyLocal(new Date(t).toISOString())}:00Z`).getTime() - want;
+  return new Date(t).toISOString();
+}
+/** ISO instant -> "2026-12-21T10:00" in Philadelphia time (for a datetime-local input). */
+export function nyLocal(iso: unknown): string {
+  if (!iso) return "";
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    .formatToParts(new Date(String(iso))).map((x) => [x.type, x.value]));
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}`;
+}
+/** "Dec 21, 10:00 AM" in Philadelphia time. */
+export const nyShort = (iso: unknown) => new Date(String(iso)).toLocaleString("en-US", { timeZone: TZ, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 export async function openCourses() {
   const all = await db.list("courses", { order: "start_date", ascending: true });

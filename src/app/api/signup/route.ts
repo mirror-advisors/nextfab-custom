@@ -6,7 +6,7 @@ import { runIntegration, lookupCoupon, confirmCheckout, UserFacingError } from "
 import { rateLimit, clientIp } from "@/lib/rate-limit";
 import { safeEmbedReturn } from "@/lib/embed-origins";
 import { TERMS_VERSION } from "@/lib/terms";
-import { findGroupByCode } from "@/lib/courses";
+import { courseStatus, findGroupByCode } from "@/lib/courses";
 import { checkGiftCode } from "@/lib/gift-cards";
 
 const isUuid = (v: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
@@ -88,7 +88,7 @@ export async function POST(req: Request) {
   }
   if (type === "maker-series" && f.course_id) {
     course = isUuid(f.course_id) ? await db.get("courses", f.course_id) : null;
-    if (!course || course.status === "Inactive") errors.course_id = "This course is not open for registration";
+    if (!course || courseStatus(course) !== "Active") errors.course_id = "This course is not open for registration";
   }
   let coupon = null;
   if (f.coupon_code && type !== "group") {
