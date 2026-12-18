@@ -77,10 +77,13 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
   const [signature, setSignature] = useState("");
 
   const course = courses.find((c) => c.id === courseId);
-  const quote = useMemo(
-    () => computeQuote({ type, plan, discountPlan, addons, courseLevel: course?.level, hasCourse: !!course, hasGroup: !!groupId, coupon }),
-    [type, plan, discountPlan, addons, course, groupId, coupon],
-  );
+  const quote = useMemo(() => {
+    const q = { type, plan, discountPlan, addons, courseLevel: course?.level, hasCourse: !!course, hasGroup: !!groupId };
+    const withCoupon = computeQuote({ ...q, coupon });
+    // A coupon that would make a Maker Series course free isn't accepted online: price it without.
+    if (coupon && type === "maker-series" && withCoupon.subtotal > 0 && withCoupon.total <= 0) return { ...computeQuote(q), freeCourse: true };
+    return { ...withCoupon, freeCourse: false };
+  }, [type, plan, discountPlan, addons, course, groupId, coupon]);
 
   const setErr = (k: string, v?: string) => setErrors((e) => { const n = { ...e }; if (v) n[k] = v; else delete n[k]; return n; });
 
@@ -138,10 +141,15 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const couponLimited = !!coupon && quote.subtotal > 0 && quote.discount === 0;
+  // A coupon that would make a Maker Series course free can't go through online payment (the server
+  // refuses it too); say so as soon as it's applied, not only on submit.
+  const couponFreeCourse = quote.freeCourse;
+  const couponLimited = (!!coupon && quote.subtotal > 0 && quote.discount === 0) || couponFreeCourse;
   const couponText = coupon
     ? couponLimited
-      ? coupon.minimum_amount && quote.subtotal < coupon.minimum_amount
+      ? couponFreeCourse
+        ? `${coupon.code} would make the course free, which can't be done online. Contact Member Services to enroll.`
+        : coupon.minimum_amount && quote.subtotal < coupon.minimum_amount
         ? `${coupon.code} needs an order of at least ${money(coupon.minimum_amount)}`
         : `${coupon.code} doesn't apply to what you selected`
       : `Coupon Applied: ${coupon.code}, ${couponSummary(coupon, quote.interval)}`
@@ -469,12 +477,13 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
               <label htmlFor="coupon_code" className="text-xs uppercase tracking-widest text-white/60">Coupon</label>
               <div className="mt-1 flex">
                 <input id="coupon_code" name="coupon_code" value={couponInput} autoCapitalize="characters" autoComplete="off" className="nf-input !rounded-none text-nf-ink" placeholder="Code"
-                  onChange={(e) => { setCouponInput(e.target.value); couponLive.current = e.target.value; setCoupon(null); setCouponMsg(null); }}
+                  onChange={(e) => { setCouponInput(e.target.value); couponLive.current = e.target.value; setCoupon(null); setCouponMsg(null); setErr("coupon_code"); }}
                   onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void applyCoupon(); } }} />
                 <button type="button" onClick={applyCoupon} disabled={checking} className="bg-nf-tile px-4 text-sm font-medium hover:bg-nf-sky disabled:opacity-60">{checking ? "…" : "Apply"}</button>
               </div>
+              {/* The server's answer wins: it can refuse a coupon the box showed as applied. */}
               {(couponMsg || couponText || errors.coupon_code) && (
-                <p aria-live="polite" className={`mt-1 text-sm ${couponText && !couponLimited ? "text-nf-ice" : couponMsg?.ok ? "text-nf-ice" : "text-red-300"}`}>{couponMsg?.text ?? couponText ?? errors.coupon_code}</p>
+                <p aria-live="polite" className={`mt-1 text-sm ${errors.coupon_code ? "text-red-300" : couponText && !couponLimited ? "text-nf-ice" : couponMsg?.ok ? "text-nf-ice" : "text-red-300"}`}>{errors.coupon_code ?? couponMsg?.text ?? couponText}</p>
               )}
             </div>
           )}
@@ -516,7 +525,11 @@ export default function SignupForm({ type, groups, courses, initial = {}, resume
           </p>
         </div>
         {Object.keys(errors).length > 0 && !errors._form && (
-          <p className="mt-3 bg-red-50 p-3 text-sm text-red-800">Please fix {Object.keys(errors).length} highlighted field{Object.keys(errors).length > 1 ? "s" : ""}.</p>
+          <div role="alert" className="mt-3 bg-red-50 p-3 text-sm text-red-800">
+            <p>Please fix {Object.keys(errors).length} highlighted field{Object.keys(errors).length > 1 ? "s" : ""}:</p>
+            {/* Named here too, so a problem is never invisible (e.g. a field scrolled out of view). */}
+            <ul className="mt-1 list-disc pl-5">{Object.entries(errors).map(([k, m]) => <li key={k}>{m}</li>)}</ul>
+          </div>
         )}
       </aside>
     </form>
