@@ -87,7 +87,7 @@ export function validateGift(f: Record<string, string>): { errors: Record<string
   const errors: Record<string, string> = {};
   // A bundle: the amount comes from the prices here, never from the form.
   if (f.kind === "bundle") {
-    const b = parseBundle({ plan: f.plan, months: f.months, addons: f.addons });
+    const b = parseBundle({ plan: f.plan, months: f.months, credits: f.credits });
     if (!b) errors.amount = "Choose a membership for the gift";
     else { input.amount = bundleAmount(b); input.covers = bundleLabel(b); input.bundle = b; }
   }
