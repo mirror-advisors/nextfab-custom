@@ -28,7 +28,7 @@ export default async function GiftCards() {
           return (
             <tr key={g.id} className="align-top hover:bg-gray-50">
               <td className="px-4 py-3 whitespace-nowrap">{fmtDateTime(g.paid_at ?? g.created_at)}</td>
-              <td className="px-4 py-3 font-medium">{giftAmount(g)}</td>
+              <td className="px-4 py-3 font-medium">{giftAmount(g)}{g.covers ? <div className="max-w-[14rem] text-xs font-normal text-gray-500">{String(g.covers)}</div> : null}</td>
               <td className="px-4 py-3">
                 {g.member_id ? <Link className="text-nf-blue underline" href={`/admin/members/${g.member_id}`}>{recipientName(g)}</Link>
                   : g.lead_id ? <Link className="text-nf-blue underline" href={`/admin/leads/${g.lead_id}`}>{recipientName(g)}</Link>

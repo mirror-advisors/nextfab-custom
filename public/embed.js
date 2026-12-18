@@ -29,7 +29,7 @@
   }
   var SCRIPT_APP = script ? new URL(script.src).origin : null;
   // term / *_add: what nextfab.com's /join page ("Sign Up Now") sends for the chosen plan and add-ons.
-  var PASS = ["plan", "addon", "addons", "course", "group", "term", "credit_add", "adobe_add", "shipping_add", "24access_add"];
+  var PASS = ["plan", "addon", "addons", "course", "group", "gift", "term", "credit_add", "adobe_add", "shipping_add", "24access_add"];
 
   function appOrigin(el) {
     var attr = el.getAttribute("data-app");
