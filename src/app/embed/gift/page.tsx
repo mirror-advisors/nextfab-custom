@@ -1,5 +1,6 @@
 import GiftForm from "@/components/GiftForm";
 import { GIFT_MAX, GIFT_MIN } from "@/lib/gift-cards";
+import { GIFT_INTRO } from "@/lib/gift-bundles";
 import { safeEmbedReturn } from "@/lib/embed-origins";
 
 export const dynamic = "force-dynamic";
@@ -14,7 +15,7 @@ export default async function EmbedGiftPage({ searchParams }: { searchParams: Pr
     <main className="px-3 py-6 sm:px-4">
       <div className="mx-auto max-w-2xl">
         <p className="mx-auto max-w-xl text-center leading-7 text-gray-600">
-          Give a maker a membership. Pick a plan, or any amount: it becomes a credit on their NextFab account that comes off their membership payments, starting with their first month, until it&apos;s used up. Gift cards don&apos;t cover Maker Series courses.
+          {GIFT_INTRO}
         </p>
         <GiftForm min={GIFT_MIN} max={GIFT_MAX} embed={{ returnUrl: safeEmbedReturn(sp.return) }} />
       </div>
