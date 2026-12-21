@@ -14,6 +14,9 @@
  * scrollbar), scrolls the page to errors, and opens Stripe's payment page in the whole
  * tab (Stripe won't load inside an iframe). Page URL parameters plan, addon, course, group
  * and type are passed to the form, as is #nf_resume=… on links back from Stripe.
+ *
+ * Gift card form (data-nextfab-form="gift"): after payment Stripe returns to this page with
+ * #nf_gift=<id>.<key>, and the gift card (confirmation) is shown in place of the form.
  */
 (function () {
   "use strict";
@@ -42,17 +45,18 @@
 
   // The token that reopens a member's entries arrives in the fragment (#nf_resume=…), which
   // browsers never send to servers. Older links used ?nf_resume=; both are read, then cleared.
-  function takeResume(page) {
+  function takeFromUrl(page, name) {
     var hash = new URLSearchParams(page.hash.replace(/^#/, ""));
-    var token = hash.get("nf_resume") || page.searchParams.get("nf_resume");
+    var token = hash.get(name) || page.searchParams.get(name);
     if (!token) return null;
-    hash.delete("nf_resume");
+    hash.delete(name);
     var clean = new URL(page.href);
-    clean.searchParams.delete("nf_resume");
+    clean.searchParams.delete(name);
     clean.hash = hash.toString();
     if (window.history && history.replaceState) history.replaceState(history.state, "", clean.href);
     return token;
   }
+  function takeResume(page) { return takeFromUrl(page, "nf_resume"); }
 
   function mount(el) {
     if (el.getAttribute("data-nextfab-mounted")) return;
@@ -69,6 +73,14 @@
 
     var page = new URL(window.location.href);
     var src = new URL(APP + "/embed/" + form);
+    // Back from paying for a gift card: show the gift card instead of the form.
+    var paidGift = form === "gift" ? takeFromUrl(page, "nf_gift") : null;
+    var dot = paidGift ? paidGift.indexOf(".") : -1;
+    if (dot > 0) {
+      src = new URL(APP + "/embed/gift/thank-you");
+      src.searchParams.set("g", paidGift.slice(0, dot));
+      src.searchParams.set("k", paidGift.slice(dot + 1));
+    }
     var type = page.searchParams.get("type") || el.getAttribute("data-type");
     if (type) src.searchParams.set("type", type);
     PASS.forEach(function (k) { var v = page.searchParams.get(k); if (v) src.searchParams.set(k, v); });

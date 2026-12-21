@@ -111,7 +111,12 @@ async function existingCustomer(email: string): Promise<string | null> {
 }
 
 /** Saves the gift (pending) and returns the Stripe payment page for the giver. */
-export async function startGiftCheckout(input: GiftInput, origin: string, cancelUrl?: string | null): Promise<string> {
+/**
+ * `embedPage`: the NextFab WordPress page the form is embedded on (already checked against the
+ * allowed origins). Stripe returns there both ways; after payment with #nf_gift=<id>.<key>, which
+ * embed.js turns into the gift card. The fragment never reaches WordPress's server or logs.
+ */
+export async function startGiftCheckout(input: GiftInput, origin: string, embedPage?: string | null): Promise<string> {
   if (!stripe) throw new UserFacingError("Gift cards aren't available right now. Please contact Member Services.");
   const giverCustomer = (await existingCustomer(input.giver_email)) ?? (await stripe.customers.create({
     email: input.giver_email, name: fullName(input.giver_first_name, input.giver_last_name), metadata: { nf_gift_giver: "1" },
@@ -146,8 +151,10 @@ export async function startGiftCheckout(input: GiftInput, origin: string, cancel
     payment_intent_data: { description: forWhom, metadata: meta },
     invoice_creation: { enabled: true, invoice_data: { description: forWhom, metadata: meta } },
     // Back to the deployment that started it (a preview must not send the giver to the live site).
-    success_url: `${origin}/gift/thank-you?g=${gift.id}&k=${giftKey(gift.id)}&session_id={CHECKOUT_SESSION_ID}`,
-    cancel_url: cancelUrl || `${origin}/gift?cancelled=1`,
+    success_url: embedPage
+      ? `${embedPage.split("#")[0]}#nf_gift=${gift.id}.${giftKey(gift.id)}`
+      : `${origin}/gift/thank-you?g=${gift.id}&k=${giftKey(gift.id)}&session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: embedPage || `${origin}/gift?cancelled=1`,
   });
   await db.update("gift_cards", gift.id, { stripe_session_id: session.id });
   await setEmailState(gift.id, { recipient: input.email_recipient });
