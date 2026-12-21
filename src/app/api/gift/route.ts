@@ -14,7 +14,7 @@ export async function POST(req: Request) {
   const { errors, input } = validateGift(body);
   if (Object.keys(errors).length) return NextResponse.json({ ok: false, errors }, { status: 422 });
   try {
-    // From the form embedded on nextfab.com: Stripe's "back" link returns to that page.
+    // From the form embedded on nextfab.com: Stripe returns to that page (back link and confirmation).
     const url = await startGiftCheckout(input, new URL(req.url).origin, safeEmbedReturn(body.embed_return));
     return NextResponse.json({ ok: true, url });
   } catch (e) {
