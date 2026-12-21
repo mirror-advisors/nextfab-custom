@@ -44,3 +44,6 @@ export function bundleLabel(b: GiftBundle): string {
   const plan = p.months ? `a ${p.label}` : `${b.months} month${b.months === 1 ? "" : "s"} of ${p.label} membership`;
   return b.credits ? `${plan} + ${b.credits} ${CREDIT_BUNDLE.label}${b.credits === 1 ? "" : "s"}` : plan;
 }
+
+/** The intro above the gift form (/gift and the nextfab.com embed), in NextFab's words (Dec 2026). */
+export const GIFT_INTRO = "Give the gift of making. Choose any dollar amount or gift a specific membership plan. Gift cards apply directly to the recipient's account, starting with their first month, and can be used toward membership, classes, private training, machine reservations, and private studio space. Gift cards can not be used towards Maker Series courses.";
