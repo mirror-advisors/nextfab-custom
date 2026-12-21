@@ -5,6 +5,8 @@
 //   MM3_ENABLED=1 MM3_BRIDGE_URL=http://localhost:3999 MM3_BRIDGE_KEY=test npm run dev
 //
 // FAKE_MM3_409=1 makes new-mm3-member answer 409 (duplicate name + email), as MM3 can.
+// FAKE_MM3_DUP_EMAIL=1 answers what the real bridge sent on Dec 18 2026 for an email MM3
+// already had: HTTP 500 "New member failed" wrapping "Duplicate user found" (reason email).
 // A body with "testing": true creates nothing, as the real bridge does. What the real one
 // answers then isn't known yet; this one answers { testing: true }.
 import http from "node:http";
@@ -34,6 +36,7 @@ http.createServer(async (req, res) => {
     console.log("new-mm3-member ←", body);
     if (!body.zoho_id || !body.member_number) return send(400, { error: "zoho_id and member_number are required" });
     if (process.env.FAKE_MM3_409 === "1") return send(409, { error: "Duplicate" });
+    if (process.env.FAKE_MM3_DUP_EMAIL === "1") return send(500, { result: "error", message: "New member failed", original: JSON.stringify({ message: "Duplicate user found", reason: "email", result: "error" }) + "\n" });
     if (body.testing === true) return send(200, { testing: true });
     return send(200, { mm3_id: `FAKE-${body.member_number}`, username: `fake${body.member_number}` });
   }
